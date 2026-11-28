@@ -983,113 +983,112 @@ def main():
         st.markdown(
             """
 <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; margin-top: 24px;">
-    <h2 style="color: #0f172a; font-size: 1.5rem; margin-bottom: 16px;">📚 当ツールの仕組みと法令チェック活用ガイド</h2>
-    <p style="color: #334155; line-height: 1.7;">
-        「e-Gov直結 法令整合性チェッカー」は、契約書ドラフト、就業規則、社内規定、Webメディアの法令記述などに含まれる法的な主張を、<strong>デジタル庁の「e-Gov 法令API Version 2」</strong>から取得した確定現行法データとリアルタイムで照合・検証するWebサービスです。
-    </p>
+<h2 style="color: #0f172a; font-size: 1.5rem; margin-bottom: 16px;">📚 当ツールの仕組みと法令チェック活用ガイド</h2>
+<p style="color: #334155; line-height: 1.7;">
+    「e-Gov直結 法令整合性チェッカー」は、契約書ドラフト、就業規則、社内規定、Webメディアの法令記述などに含まれる法的な主張を、<strong>デジタル庁の「e-Gov 法令API Version 2」</strong>から取得した確定現行法データとリアルタイムで照合・検証するWebサービスです。
+</p>
 
-    <h3 style="color: #1e3a8a; font-size: 1.2rem; margin-top: 24px; margin-bottom: 12px;">💡 なぜ通常の生成AI単体では法令チェックに不十分なのか？</h3>
-    <p style="color: #334155; line-height: 1.7;">
-        一般的な生成AI（LLM）は過去の学習データに基づいて文章を生成するため、<strong>存在しない条番号を捏造する「ハルシネーション（嘘の回答）」</strong>が発生したり、未施行の改定案や旧条文を現在の法律として回答してしまうリスクがあります。<br>
-        本システムでは、AI自身の記憶に頼らず、政府公式の法令データベース（e-Gov API）から<strong>実際のXMLデータを直接取得（RAG構造）</strong>した上で検証を行うため、客観的で正確なエビデンスを提示できます。
-    </p>
+<h3 style="color: #1e3a8a; font-size: 1.2rem; margin-top: 24px; margin-bottom: 12px;">💡 なぜ通常の生成AI単体では法令チェックに不十分なのか？</h3>
+<p style="color: #334155; line-height: 1.7;">
+    一般的な生成AI（LLM）は過去の学習データに基づいて文章を生成するため、<strong>存在しない条番号を捏造する「ハルシネーション（嘘の回答）」</strong>が発生したり、未施行の改定案や旧条文を現在の法律として回答してしまうリスクがあります。<br>
+    本システムでは、AI自身の記憶に頼らず、政府公式の法令データベース（e-Gov API）から<strong>実際のXMLデータを直接取得（RAG構造）</strong>した上で検証を行うため、客観的で正確なエビデンスを提示できます。
+</p>
 
-    <h2 style="color: #0f172a; font-size: 1.4rem; margin-top: 36px; margin-bottom: 12px;">🔍 法令の適合性に不安を感じている方へ：主な活用イメージ</h2>
-    <p style="color: #334155; line-height: 1.8; background-color: #eff6ff; border-left: 4px solid #2563eb; padding: 14px 18px; border-radius: 4px; margin-bottom: 24px;">
-        自社で作成した契約書案、就業規則、あるいはWeb上の法令解説記事について、<strong>「古い法律のまま放置されていないか」「最新の法令改正に対応できているか」といった不安</strong>を感じたことはありませんか？<br>
-        本ツールに文章を入力して実行することで、現行法規に基づく正確な検証が即座に行われます。<strong>「修正が必要かどうか確実な判定（OK/NG）」</strong>と<strong>「修正が必要な場合の具体的な案・根拠条文（エビデンス）」</strong>として、社内確認やリーガルチェックの現場でそのままご活用いただけます。
-    </p>
+<h2 style="color: #0f172a; font-size: 1.4rem; margin-top: 36px; margin-bottom: 12px;">🔍 法令の適合性に不安を感じている方へ：主な活用イメージ</h2>
+<p style="color: #334155; line-height: 1.8; background-color: #eff6ff; border-left: 4px solid #2563eb; padding: 14px 18px; border-radius: 4px; margin-bottom: 24px;">
+    自社で作成した契約書案、就業規則、あるいはWeb上の法令解説記事について、<strong>「古い法律のまま放置されていないか」「最新の法令改正に対応できているか」といった不安</strong>を感じたことはありませんか？<br>
+    本ツールに文章を入力して実行することで、現行法規に基づく正確な検証が即座に行われます。<strong>「修正が必要かどうか確実な判定（OK/NG）」</strong>と<strong>「修正が必要な場合の具体的な案・根拠条文（エビデンス）」</strong>として、社内確認やリーガルチェックの現場でそのままご活用いただけます。
+</p>
 
-    <h3 style="color: #0f172a; font-size: 1.15rem; margin-bottom: 16px;">📋 主な活用例と判定・出力イメージ一覧</h3>
+<h3 style="color: #0f172a; font-size: 1.15rem; margin-bottom: 16px;">📋 主な活用例と判定・出力イメージ一覧</h3>
 
-    <!-- 1. 人事・労務 -->
-    <div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
-        <h4 style="color: #1e40af; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">🏢 1. 人事・労務・総務担当者（就業規則・規定のチェック）</h4>
-
-        <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
-            <strong style="color: #0f172a;">・労働基準法第36条（36協定の上限規制）のチェック</strong>
-            <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-                📥 <strong>【入力文の例】</strong>：「特別条項を適用する場合、業務上必要なときは時間の制限なく営業を行わせることができる。」<br>
-                📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【違法・要修正】</span> 現行の労働基準法第36条第5項・第6項（年720時間、複数月平均80時間以内の上限適用）に違反。「特別条項適用時であっても上限遵守が必要」と指摘し、e-Gov条文に基づく修正案を提示します。
-            </div>
-        </div>
-
-        <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
-            <strong style="color: #0f172a;">・賃金請求権の消滅時効（労基法第115条・附則第143条）のチェック</strong>
-            <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-                📥 <strong>【入力文の例】</strong>：「未払い賃金の請求権の消滅時効は、行使することができる時から2年間行わない場合、時効により消滅する。」<br>
-                📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #d97706; font-weight: bold;">⚠️【要確認・修正案あり】</span> 本則「5年」、当分の間の経過措置「3年」（附則第143条）と一致していません。旧法の「2年」のまま放置されているため、「3年間」への修正案を提示します。
-            </div>
-        </div>
-
-        <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
-            <strong style="color: #0f172a;">・フリーランス新法（2024年施行）の取組チェック</strong>
-            <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-                📥 <strong>【入力文の例】</strong>：「業務委託費は、検収完了後に弊社の資金繰り状況に応じて順次支払うものとする。」<br>
-                📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #2563eb; font-weight: bold;">⚠️【不公正取引リスク】</span> 給付受領日から60日以内の支払期日設定義務（第4条）に対し、支払期日が不明確であるリスクを指摘し、条文照合結果を出力します。
-            </div>
+<!-- 1. 人事・労務 -->
+<div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+    <h4 style="color: #1e40af; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">🏢 1. 人事・労務・総務担当者（就業規則・規定のチェック）</h4>
+    <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
+        <strong style="color: #0f172a;">・労働基準法第36条（36協定の上限規制）のチェック</strong>
+        <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+            📥 <strong>【入力文の例】</strong>：「特別条項を適用する場合、業務上必要なときは時間の制限なく営業を行わせることができる。」<br>
+            📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【違法・要修正】</span> 現行の労働基準法第36条第5項・第6項（年720時間、複数月平均80時間以内の上限適用）に違反。「特別条項適用時であっても上限遵守が必要」と指摘し、e-Gov条文に基づく修正案を提示します。
         </div>
     </div>
 
-    <!-- 2. 法務・事業開発 -->
-    <div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
-        <h4 style="color: #065f46; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">📄 2. 法務・起業家・事業責任者（契約書ドラフト・規約のチェック）</h4>
-
-        <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
-            <strong style="color: #0f172a;">・民法（債権法改正）に伴う法定利率・遅延損害金のチェック</strong>
-            <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-                📥 <strong>【入力文の例】</strong>：「支払いが遅延した場合の遅延損害金は、年5%の割合によるものとする。」<br>
-                📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #d97706; font-weight: bold;">⚠️【確認推奨】</span> 改正民法第404条（法定利率年3%・変動制）の条文と照合。当事者間の合意による特約（約定利率）として意図したものか、旧民法基準の誤記載かを識別する解説を提示します。
-            </div>
-        </div>
-
-        <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
-            <strong style="color: #0f172a;">・不正競争防止法第2条第6項（営業秘密の3要件）のチェック</strong>
-            <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-                📥 <strong>【入力文の例】</strong>：「乙は、開示された一切のノウハウを秘密として保持しなければならない。」<br>
-                📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #2563eb; font-weight: bold;">💡【補強案の提示】</span> 単に「秘密」と書くだけでは法的保護を受けるための「秘密管理性・有用性・非公知性」を満たさない可能性があります。要件を満たす契約条項表現への補強案を提示します。
-            </div>
+    <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
+        <strong style="color: #0f172a;">・賃金請求権の消滅時効（労基法第115条・附則第143条）のチェック</strong>
+        <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+            📥 <strong>【入力文の例】</strong>：「未払い賃金の請求権の消滅時効は、行使することができる時から2年間行わない場合、時効により消滅する。」<br>
+            📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #d97706; font-weight: bold;">⚠️【要確認・修正案あり】</span> 本則「5年」、当分の間の経過措置「3年」（附則第143条）と一致していません。旧法の「2年」のまま放置されているため、「3年間」への修正案を提示します。
         </div>
     </div>
 
-    <!-- 3. Webマーケター -->
-    <div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
-        <h4 style="color: #92400e; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">📣 3. Webマーケター・ライター・広告担当（広告・記事表現のチェック）</h4>
-
-        <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
-            <strong style="color: #0f172a;">・景品表示法（ステマ規制・No.1表示）のチェック</strong>
-            <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-                📥 <strong>【入力文の例】</strong>：「業界No.1の実績を誇る安心の契約書チェッカーツールです！」<br>
-                📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【優良誤認リスク】</span> 景表法第5条（優良誤認・有利誤認）に基づき、客観的な調査出典・調査期間の注記がない「No.1表示」は不当表示リスクが高いことを指摘します。
-            </div>
-        </div>
-
-        <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
-            <strong style="color: #0f172a;">・薬機法（第66条・誇大広告の禁止）のチェック</strong>
-            <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-                📥 <strong>【入力文の例】</strong>：「このサプリメントを飲むだけで、どんな症状も完全に改善します。」<br>
-                📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【違法・要修正】</span> 薬機法第66条（誇大広告）および承認医薬品の範囲・効能効果ガイドラインに適合しない絶対的表現を修正する安全な表示へのリライト案を出力します。
-            </div>
+    <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
+        <strong style="color: #0f172a;">・フリーランス新法（2024年施行）の取組チェック</strong>
+        <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+            📥 <strong>【入力文の例】</strong>：「業務委託費は、検収完了後に弊社の資金繰り状況に応じて順次支払うものとする。」<br>
+            📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #2563eb; font-weight: bold;">⚠️【不公正取引リスク】</span> 給付受領日から60日以内の支払期日設定義務（第4条）に対し、支払期日が不明確であるリスクを指摘し、条文照合結果を出力します。
         </div>
     </div>
+</div>
 
-    <!-- FAQ -->
-    <h2 style="color: #0f172a; font-size: 1.4rem; margin-top: 32px; margin-bottom: 16px;">❓ よくある質問（FAQ）</h2>
+<!-- 2. 法務・事業開発 -->
+<div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+    <h4 style="color: #065f46; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">📄 2. 法務・起業家・事業責任者（契約書ドラフト・規約のチェック）</h4>
 
-    <div style="margin-bottom: 16px;">
-        <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q1. どのような文章を入力できますか？</h4>
-        <p style="color: #475569; margin-top: 0;">A. 契約書の条文案、就業規則の改訂案、コンプライアンス研修テキスト、オウンドメディアの法令解説記事など自由に入力いただけます。「労基法」「薬機法」などの略称も自動的に正式名称へ変換されます。</p>
+    <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
+        <strong style="color: #0f172a;">・民法（債権法改正）に伴う法定利率・遅延損害金のチェック</strong>
+        <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+            📥 <strong>【入力文の例】</strong>：「支払いが遅延した場合の遅延損害金は、年5%の割合によるものとする。」<br>
+            📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #d97706; font-weight: bold;">⚠️【確認推奨】</span> 改正民法第404条（法定利率年3%・変動制）の条文と照合。当事者間の合意による特約（約定利率）として意図したものか、旧民法基準の誤記載かを識別する解説を提示します。
+        </div>
     </div>
 
-    <div style="margin-bottom: 16px;">
-        <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q2. 弁護士法第72条（非弁行為の禁止）との関係はどうなっていますか？</h4>
-        <p style="color: #475569; margin-top: 0;">A. 本サービスは、デジタル庁が公開する現行法令データとの機械的一致照合および一般的な情報提供を行うシステムであり、個別具体的な法律事件に関する鑑定・法的助言（弁護士法72条に規定される非弁活動）を行うものではありません。具体的な法的判断については必ず弁護士等の専門家にご相談ください。</p>
+    <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
+        <strong style="color: #0f172a;">・不正競争防止法第2条第6項（営業秘密の3要件）のチェック</strong>
+        <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+            📥 <strong>【入力文の例】</strong>：「乙は、開示された一切のノウハウを秘密として保持しなければならない。」<br>
+            📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #2563eb; font-weight: bold;">💡【補強案の提示】</span> 単に「秘密」と書くだけでは法的保護を受けるための「秘密管理性・有用性・非公知性」を満たさない可能性があります。要件を満たす契約条項表現への補強案を提示します。
+        </div>
+    </div>
+</div>
+
+<!-- 3. Webマーケター -->
+<div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+    <h4 style="color: #92400e; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">📣 3. Webマーケター・ライター・広告担当（広告・記事表現のチェック）</h4>
+
+    <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
+        <strong style="color: #0f172a;">・景品表示法（ステマ規制・No.1表示）のチェック</strong>
+        <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+            📥 <strong>【入力文の例】</strong>：「業界No.1の実績を誇る安心の契約書チェッカーツールです！」<br>
+            📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【優良誤認リスク】</span> 景表法第5条（優良誤認・有利誤認）に基づき、客観的な調査出典・調査期間の注記がない「No.1表示」は不当表示リスクが高いことを指摘します。
+        </div>
     </div>
 
-    <div style="margin-bottom: 16px;">
-        <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q3. 入力した文章や契約書案が AI の学習に使用されることはありますか？</h4>
-        <p style="color: #475569; margin-top: 0;">A. いいえ、一切ありません。本システムは Google Gemini API の有料・商用規約に準拠して通信を行っているため、ユーザー様が送信した入力データが Google 社等の AI モデルの二次学習・蓄積に使用されることはありません。安心してご利用ください。</p>
+    <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
+        <strong style="color: #0f172a;">・薬機法（第66条・誇大広告の禁止）のチェック</strong>
+        <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+            📥 <strong>【入力文の例】</strong>：「このサプリメントを飲むだけで、どんな症状も完全に改善します。」<br>
+            📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【違法・要修正】</span> 薬機法第66条（誇大広告）および承認医薬品の範囲・効能効果ガイドラインに適合しない絶対的表現を修正する安全な表示へのリライト案を出力します。
+        </div>
     </div>
+</div>
+
+<!-- FAQ -->
+<h2 style="color: #0f172a; font-size: 1.4rem; margin-top: 32px; margin-bottom: 16px;">❓ よくある質問（FAQ）</h2>
+
+<div style="margin-bottom: 16px;">
+    <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q1. どのような文章を入力できますか？</h4>
+    <p style="color: #475569; margin-top: 0;">A. 契約書の条文案、就業規則の改訂案、コンプライアンス研修テキスト、オウンドメディアの法令解説記事など自由に入力いただけます。「労基法」「薬機法」などの略称も自動的に正式名称へ変換されます。</p>
+</div>
+
+<div style="margin-bottom: 16px;">
+    <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q2. 弁護士法第72条（非弁行為の禁止）との関係はどうなっていますか？</h4>
+    <p style="color: #475569; margin-top: 0;">A. 本サービスは、デジタル庁が公開する現行法令データとの機械的一致照合および一般的な情報提供を行うシステムであり、個別具体的な法律事件に関する鑑定・法的助言（弁護士法72条に規定される非弁活動）を行うものではありません。具体的な法的判断については必ず弁護士等の専門家にご相談ください。</p>
+</div>
+
+<div style="margin-bottom: 16px;">
+    <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q3. 入力した文章や契約書案が AI の学習に使用されることはありますか？</h4>
+    <p style="color: #475569; margin-top: 0;">A. いいえ、一切ありません。本システムは Google Gemini API の有料・商用規約に準拠して通信を行っているため、ユーザー様が送信した入力データが Google 社等の AI モデルの二次学習・蓄積に使用されることはありません。安心してご利用ください。</p>
+</div>
 </div>
 """,
             unsafe_allow_html=True
