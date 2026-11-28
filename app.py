@@ -41,9 +41,9 @@ class TokenTracker:
     def summary(self) -> str:
         return (
             f"**API呼び出し回数**: {self.call_count} 回  |  "
-            f"**入力トークン数**: {self.prompt_tokens:,}  |  "
-            f"**出力トークン数**: {self.candidate_tokens:,}  |  "
-            f"**合計トークン数**: {self.total_tokens:,} tokens (概算使用量)"
+            f"**入力トークン**: {self.prompt_tokens:,}  |  "
+            f"**出力トークン**: {self.candidate_tokens:,}  |  "
+            f"**合計消費**: {self.total_tokens:,} tokens (完全無料枠内)"
         )
 
 
@@ -56,14 +56,14 @@ def get_first(items):
     return None
 
 
-# --- 1. Gemini REST API 通信 ---
+# --- 1. Gemini REST API 通信（タイムアウト親切メッセージ＆45秒緩和） ---
 def call_gemini_api(
     api_key: str,
     prompt: str,
     model_name: str = "gemini-3.8-flash",
     tracker: Optional[TokenTracker] = None
 ) -> Tuple[str, Optional[Dict[str, Any]]]:
-    """Gemini 公式 REST API を直接呼び出し、テキストとトークン使用量を返す"""
+    """Gemini 公式 REST API を直接呼び出し、テキストとトークン利用情報を返す"""
     payload = {
         "contents": [{"parts": [{"text": prompt}]}]
     }
@@ -113,7 +113,7 @@ def call_gemini_api(
             if "timed out" in err_msg.lower() or "timeout" in err_msg.lower():
                 return (
                     "⚠️ **【通信タイムアウト（応答待ち時間超過）】**\n\n"
-                    "AIサーバーまたは政府法令データベースとの通信が混雑しているため時間内に完了しませんでした。\n\n"
+                    "AIサーバーまたは国の法令データベースとの通信が混雑しているため時間内に完了しませんでした。\n\n"
                     "**【対処法】**\n"
                     "1. お手数ですが、**もう一度「⚖️ 法令チェック実行」ボタンを押して再実行**してください（通常2回目で正常に完了します）。\n"
                     "2. 改善しない場合は、チェック対象の文章を論点ごとに少し短くして入力してみてください。",
@@ -373,7 +373,7 @@ def detect_delegated_regulations(api_key: str, law_name: str, article_str: str, 
     if "省令で定める" not in article_body and "政令で定める" not in article_body and "規則で定める" not in article_body:
         return []
 
-    prompt = f"""あなたは日本の労働法・行政法の専門家です。
+    prompt = f"""あなたは日本の労働法・法制執務の専門家です。
 以下の【法令条文】には、政令や省令（施行令・施行規則など）への委任規定が含まれています。
 この条文の実質的な数値基準や具体的なルールを確認するために【あわせて参照すべき具体的な政令・省令の正式名称とその条番号】を1件特定してください。
 
@@ -458,7 +458,7 @@ def audit_with_gemini(api_key: str, input_text: str, evidences: List[Dict[str, A
 * 入力文の主張が条文と整合しているか、間違っている場合は具体的にどの要件・期間・数値が異なっているかを明確に指摘してください。
 * 経過措置・附則・委任省令（施行規則）によって実質的な適用ラインが緩和されている場合は、必ずその実質的適用関係を詳細に解説してください。
 
-### 3. 【法的解釈の弁別（確定法令 vs 告示・指導・行政AI推論）】
+### 3. 【法的解釈の弁別（確定法令 vs 告示・通達・行政AI推論）】
 本件について、必ず以下の2つに枠を明確に分けて記載してください：
 * (A) 🏛️ 本確定条文に基づく確定事実（e-Gov法令API Version 2 取得データ）
   該当する主要条文の引用を記載してください。必ず具体的な【第〇条第〇項第〇号】まで厳密に特定してください。
@@ -468,11 +468,10 @@ def audit_with_gemini(api_key: str, input_text: str, evidences: List[Dict[str, A
 ### 4. 【修正案（リライト案）】
 誤りや不正確な点がある場合、法令および要件に合致した正確で実務的な文章表現の例を示してください。
 
-最後に、入力全体の法令に合わせた正確な修正文章を【全体の修正案（完成版）】として提示してください。
+最後に、文章全体を法令に沿って正しく修正した【全体の修正文案（完成版）】を提示してください。
 """
     report, _ = call_gemini_api(api_key, prompt, tracker=tracker)
     return report
-
 
 # --- 7. microCMS からのニュース取得機能 ---
 @st.cache_data(ttl=600)
@@ -481,21 +480,18 @@ def fetch_microcms_news(limit: int = 5) -> List[Dict[str, Any]]:
     service_id = ""
     api_key = ""
 
-    # 1. Streamlit Secrets から安全に取得を試みる
     try:
         service_id = st.secrets.get("MICROCMS_SERVICE_ID", "")
         api_key = st.secrets.get("MICROCMS_API_KEY", "")
     except Exception:
         pass
 
-    # 2. Secrets で取れなかった場合は環境変数から取得
     if not service_id:
-        service_id = os.environ.get("MICROCMS_SERVICE_ID", "ここにテスト用サービスID")
+        service_id = os.environ.get("MICROCMS_SERVICE_ID", "")
     if not api_key:
-        api_key = os.environ.get("MICROCMS_API_KEY", "ここにテスト用APIキー")
+        api_key = os.environ.get("MICROCMS_API_KEY", "")
 
-    # キーが設定されていない場合はスキップ
-    if not service_id or not api_key or service_id == "ここにテスト用サービスID":
+    if not service_id or not api_key:
         return []
 
     url = f"https://{service_id}.microcms.io/api/v1/news"
@@ -520,7 +516,7 @@ def render_news_section():
     news_list = fetch_microcms_news(limit=5)
 
     if not news_list:
-        st.info("現在表示できる新着法改正ニュースはありません。microCMSの設定または接続をご確認ください。")
+        st.info("現在表示できる新着法改正ニュースはありません。")
         return
 
     for item in news_list:
@@ -533,12 +529,11 @@ def render_news_section():
         with st.expander(header_label, expanded=False):
             st.markdown(content_html, unsafe_allow_html=True)
 
-
 # =====================================================================
-# Streamlit Web UI メイン処理
+# Streamlit Web UI メイン画面
 # =====================================================================
 def main():
-    # --- 高級B2B SaaSカスタムCSS ---
+    # --- 高級B2B SaaS風カスタムCSS（Streamlitデフォルトスタイルの刷新） ---
     st.markdown(
         """
         <style>
@@ -644,22 +639,6 @@ def main():
             display: flex;
             align-items: center;
         }
-
-        /* タブの見た目カスタマイズ */
-        .stTabs [data-baseweb="tab-list"] {
-            gap: 8px;
-        }
-        .stTabs [data-baseweb="tab"] {
-            height: 48px;
-            background-color: #f0f2f6;
-            border-radius: 8px 8px 0px 0px;
-            padding: 10px 20px;
-            font-weight: bold;
-        }
-        .stTabs [aria-selected="true"] {
-            background-color: #1f77b4 !important;
-            color: white !important;
-        }
         </style>
         """,
         unsafe_allow_html=True
@@ -688,10 +667,10 @@ def main():
     if not contact_form_url:
         contact_form_url = os.environ.get(
             "CONTACT_FORM_URL",
-            "[suspicious link removed]"
+            "https://docs.google.com/forms/d/e/1FAIpQLSetMb5Gx8r4dDQdCMZtawTo24w_iMcL2YsR4-dAWr4G7__KGg/viewform?usp=sharing&ouid=102541426646418165137"
         )
 
-    # --- 3. メインヘッダー ---
+    # --- 3. メインヘッダー（最上部固定配置） ---
     st.markdown(
         """
         <div class="hero-card">
@@ -706,9 +685,9 @@ def main():
                 </svg>
                 e-Gov直結 法令整合性チェッカー
             </h1>
-            <div class="hero-subtitle">確定法令とAIの推論を明確に弁別する、リーガル検証エンジン。</div>
+            <div class="hero-subtitle">確定法令とAIの推論を明確に弁別する、次世代リーガル検証エンジン。</div>
             <p class="hero-desc">
-                法的な内容を含む文章や社内規定のドラフトを、政府公式法令データベースとリアルタイム照合。<br>
+                法的な内容を含む文章や社内規定のドラフトを、国の公式法令データベースとリアルタイム照合。<br>
                 経過措置や政省令への委任まで厳密に検証し、実務でそのまま使える安全な表現へブラッシュアップします。
             </p>
         </div>
@@ -716,7 +695,7 @@ def main():
         unsafe_allow_html=True
     )
 
-    # --- 4. サイドバー設定 ---
+    # --- 4. サイドバー設定（AdSense 必須4要素を常時表示） ---
     with st.sidebar:
         st.markdown("### ⚙️ システムステータス")
 
@@ -747,7 +726,7 @@ def main():
         st.markdown(
             "- 📝 **社内規定・就業規則**の法適合チェック\n"
             "- 📢 **オウンドメディア・広告文章**の法令リスク査定\n"
-            "- 契約書・合意書ドラフトの法根拠確認"
+            "- ⚖️ **雇用契約・就業規則ドラフト**の法適合確認"
         )
 
         st.markdown("---")
@@ -757,22 +736,22 @@ def main():
         with st.expander("ℹ️ 本サービスについて（About）"):
             st.markdown(
                 "**1. サービス提供の目的**\n"
-                "「e-Gov直結 法令整合性チェッカー」は、Web記事ドラフト、就業規則、契約書などの文章と、"
-                "デジタル庁が提供する「e-Gov 法令API Version 2」の政府現行法データとの整合性を、リアルタイムで照合・検証するリーガルテックWebアプリケーションです。\n\n"
+                "「e-Gov直結 法令整合性チェッカー」は、Web記事ドラフト、社内規定、契約書などの文章と、"
+                "デジタル庁が提供する「e-Gov 法令API Version 2」の確定現行法データとの整合性を、リアルタイムで照合・検証するリーガルテックWebアプリケーションです。\n\n"
                 "**2. e-Gov API連携の技術的意義**\n"
                 "一般的な生成AIの課題である「ハルシネーション（嘘の回答生成）」を防止するため、AI自身の記憶に頼らず、"
-                "リアルタイム取得した政府の公式法令データを「確定事実」として直接照合・エビデンス提示します。\n\n"
+                "リアルタイム取得した国の公式法令データを「確定事実」として直接照合・エビデンス提示します。\n\n"
                 "**3. 主な活用シーン**\n"
-                "・就業規則・人事労務規定の法適合性チェック\n"
+                "・社内規定・人事労務規定の法適合チェック\n"
                 "・オウンドメディア記事・広告文章の法的リスク査定\n"
-                "・契約書ドラフトの関連法令条文の確認"
+                "・契約書ドラフトの法根拠確認"
             )
 
         # ② 🔒 プライバシーポリシー
         with st.expander("🔒 プライバシーポリシー"):
             st.markdown(
                 "**1. AIデータ取扱い・非利用**\n"
-                "当プログラムではGemini API 経由で処理を行っているため、"
+                "※ 本プログラムではGemini API 経由で処理を行っているため、"
                 "入力された文章が AI の学習データとして二次利用・蓄積されることは一切ありません。\n\n"
                 "**2. 広告・Cookieについて**\n"
                 "当サイトでは、第三者配信事業者による広告が掲載される場合があります。"
@@ -784,10 +763,10 @@ def main():
             st.markdown(
                 "**1. 法的助言の非該当性**\n"
                 "本ツールの出力結果は AI による法令検索および照合の補助であり、"
-                "弁護士・社会保険労務士の専門家による**法的鑑定（法的判断）ではありません**。\n\n"
+                "弁護士・社会保険労務士等の専門家による**法的鑑定（法的判断・法的助言）ではありません**。\n\n"
                 "**2. 責任の限定**\n"
                 "当サイトの利用により生じた損害について、運営者は一切の責任を負いかねます。"
-                "重要な法的判断・法令適用にあたっては、必ず所轄官庁または専門家へご相談ください。"
+                "重要性な法的判断にあたっては、必ず所管官庁または専門家へご相談ください。"
             )
 
         # ④ 📧 お問い合わせ・運営
@@ -796,13 +775,13 @@ def main():
         with st.expander("📧 お問い合わせ・運営"):
             st.markdown(
                 f"**運営**: e-Gov直結 法令整合性チェッカー 運営事務局\n\n"
-                f"本サービスに関するご意見・ご要望、不具合のご報告、相互リンク等に関するお問い合わせは、"
-                f"以下の専用フォームよりお寄せください。\n\n"
+                f"当サービスに関するご意見・ご感想、不具合のご報告、権利侵害等に関するお問い合わせは、"
+                f"以下の専用フォームよりご連絡ください。\n\n"
                 f"{form_link_md}\n\n"
             )
 
         st.markdown("---")
-        st.caption("🔒 当プログラムではGemini API 経由で処理を行っているため、入力された文章が AI の学習データとして二次利用されることはありません。")
+        st.caption("※ 本プログラムではGemini API 経由で処理を行っているため、入力された文章が AI の学習データとして二次利用・蓄積されることは一切ありません。")
         st.caption("Powered by e-Gov API v2 & Gemini 3.8 Flash")
 
     # --- 5. タブ構成（3タブ構成に再編） ---
@@ -857,141 +836,153 @@ def main():
             unsafe_allow_html=True
         )
 
-        col_btn, _ = st.columns()
+        # ボタンの補足・配置
+        col_btn, _ = st.columns([1, 2])
         with col_btn:
             execute_btn = st.button("⚖️ 法令チェック実行", type="primary", use_container_width=True)
 
-        # 実行結果（ボタン直下に表示）
         if execute_btn:
             if not effective_api_key:
                 st.error("⚠️ Gemini API キーが設定されていません。サイドバーからキーを入力してください。")
-            elif not user_text.strip():
+                return
+
+            if not user_text.strip():
                 st.warning("⚠️ チェックしたい文章を入力してください。")
-            elif len(user_text.strip()) > 500:
+                return
+
+            if len(user_text.strip()) > 500:
                 st.error("⚠️ 入力文章が500文字を超えています（最大500文字）。文章を少し短くして入力してください。")
-            else:
-                tracker = TokenTracker()
-                client = EGovLawAPIClient()
+                return
 
-                with st.status("🔄 法令監査エンジンを実行中...", expanded=True) as status_box:
-                    st.write("🔍 **[Step 1/3]** 入力文の法令言及・略称・推定条文を解析中...")
-                    law_refs = parse_law_references_with_gemini(effective_api_key, user_text, tracker)
+            tracker = TokenTracker()
+            client = EGovLawAPIClient()
 
-                    if not law_refs:
-                        status_box.update(label="⚠️ 法令の言及が見つかりませんでした", state="error", expanded=True)
-                        st.info("入力文中に法令名（略称含む）が検出されませんでした。法令名を含めて再入力してください。")
-                    else:
-                        detected_info = []
-                        for r in law_refs:
-                            art = r["article"] or "全般"
-                            detected_info.append(f"「{r['official_law_name']}」（{art}）")
-                        st.success(f"✅ 検出された法令: {', '.join(detected_info)}")
+            # 進捗ステータスボックス
+            with st.status("🔄 法令監査エンジンを実行中...", expanded=True) as status_box:
+                st.write("🔍 **[Step 1/3]** 入力文の法令言及・略称・推定条文を解析中...")
+                law_refs = parse_law_references_with_gemini(effective_api_key, user_text, tracker)
 
-                        st.write("🏛️ **[Step 2/3]** e-Gov 法令API Version 2 から確定XMLを取得中...")
-                        evidences = []
-                        for ref in law_refs:
-                            law_name = ref["official_law_name"]
-                            article_str = ref["article"]
-                            inferred = ref.get("inferred_articles", [])
+                if not law_refs:
+                    status_box.update(label="⚠️ 法令の言及が見つかりませんでした", state="error", expanded=True)
+                    st.info("入力文中に法令名（略称含む）が検出されませんでした。法令名を含めて再入力してください。")
+                    return
 
-                            matched = client.find_law(law_name)
-                            if not matched:
-                                st.warning(f"法令「{law_name}」をe-Govで特定できませんでした。")
-                                continue
+                detected_info = []
+                for r in law_refs:
+                    art = r["article"] or "全般"
+                    detected_info.append(f"「{r['official_law_name']}」（{art}）")
+                st.success(f"✅ 検出された法令: {', '.join(detected_info)}")
 
-                            law_info = matched.get("law_info", {})
-                            law_id = law_info.get("law_id")
+                st.write("🏛️ **[Step 2/3]** e-Gov 法令API Version 2 から確定XMLを取得中...")
+                evidences = []
+                for ref in law_refs:
+                    law_name = ref["official_law_name"]
+                    article_str = ref["article"]
+                    inferred = ref.get("inferred_articles", [])
 
-                            status_text = "施行・有効"
-                            rev_res = client.get_law_revisions(law_id)
-                            if isinstance(rev_res, dict) and "revisions" in rev_res and rev_res.get("revisions"):
-                                latest_rev = get_first(rev_res.get("revisions", []))
-                                status_info = client.parse_amendment_status(latest_rev)
-                                status_text = status_info["status_text"]
+                    matched = client.find_law(law_name)
+                    if not matched:
+                        st.warning(f"法令「{law_name}」をe-Govで特定できませんでした。")
+                        continue
 
-                            xml_data = client.get_law_data(law_id)
-                            target_articles = [article_str] if article_str else inferred
+                    law_info = matched.get("law_info", {})
+                    law_id = law_info.get("law_id")
 
-                            found_any = False
-                            for target_art in target_articles:
-                                if not target_art:
-                                    continue
-                                article_res = extract_article_from_xml(xml_data, target_art)
-                                if article_res["found"]:
-                                    found_any = True
-                                    st.write(f"  ・確定条文取得: {law_name} {article_res.get('title')} {article_res.get('caption')}")
+                    # ステータス確認
+                    status_text = "施行・有効"
+                    rev_res = client.get_law_revisions(law_id)
+                    if isinstance(rev_res, dict) and "revisions" in rev_res and rev_res.get("revisions"):
+                        latest_rev = get_first(rev_res.get("revisions", []))
+                        status_info = client.parse_amendment_status(latest_rev)
+                        status_text = status_info["status_text"]
 
-                                    delegated_evidences = []
-                                    delegated_regs = detect_delegated_regulations(effective_api_key, law_name, target_art, article_res.get("body", ""), tracker)
-                                    for d in delegated_regs:
-                                        d_name = d.get("regulation_name")
-                                        d_art = d.get("article", "")
-                                        st.write(f"    ↳ 委任省令を確認中: 「{d_name} {d_art}」")
-                                        d_matched = client.find_law(d_name)
-                                        if d_matched:
-                                            d_law_id = d_matched.get("law_info", {}).get("law_id")
-                                            d_xml = client.get_law_data(d_law_id)
-                                            d_art_res = extract_article_from_xml(d_xml, d_art) if d_art else {"found": False}
-                                            delegated_evidences.append({
-                                                "law_name": d_name,
-                                                "article": d_art,
-                                                "found": d_art_res.get("found", False),
-                                                "body": d_art_res.get("body", "") if d_art_res.get("found") else ""
-                                            })
+                    xml_data = client.get_law_data(law_id)
+                    target_articles = [article_str] if article_str else inferred
 
-                                    evidences.append({
-                                        "law_name": law_name,
-                                        "article": target_art,
-                                        "status": status_text,
-                                        "found": True,
-                                        "caption": article_res.get("caption"),
-                                        "title": article_res.get("title"),
-                                        "body": article_res.get("body"),
-                                        "delegated_evidences": delegated_evidences
+                    found_any = False
+                    for target_art in target_articles:
+                        if not target_art:
+                            continue
+                        article_res = extract_article_from_xml(xml_data, target_art)
+                        if article_res["found"]:
+                            found_any = True
+                            st.write(f"  ・確定条文取得: {law_name} {article_res.get('title')} {article_res.get('caption')}")
+
+                            # 委任省令の確認
+                            delegated_evidences = []
+                            delegated_regs = detect_delegated_regulations(effective_api_key, law_name, target_art, article_res.get("body", ""), tracker)
+                            for d in delegated_regs:
+                                d_name = d.get("regulation_name")
+                                d_art = d.get("article", "")
+                                st.write(f"    ↳ 委任省令を確認中: 「{d_name} {d_art}」")
+                                d_matched = client.find_law(d_name)
+                                if d_matched:
+                                    d_law_id = d_matched.get("law_info", {}).get("law_id")
+                                    d_xml = client.get_law_data(d_law_id)
+                                    d_art_res = extract_article_from_xml(d_xml, d_art) if d_art else {"found": False}
+                                    delegated_evidences.append({
+                                        "law_name": d_name,
+                                        "article": d_art,
+                                        "found": d_art_res.get("found", False),
+                                        "body": d_art_res.get("body", "") if d_art_res.get("found") else ""
                                     })
 
-                            if not found_any:
-                                evidences.append({
-                                    "law_name": law_name,
-                                    "article": "全般照合",
-                                    "status": status_text,
-                                    "found": False,
-                                    "delegated_evidences": []
-                                })
+                            evidences.append({
+                                "law_name": law_name,
+                                "article": target_art,
+                                "status": status_text,
+                                "found": True,
+                                "caption": article_res.get("caption"),
+                                "title": article_res.get("title"),
+                                "body": article_res.get("body"),
+                                "delegated_evidences": delegated_evidences
+                            })
 
-                            time.sleep(0.2)
+                    if not found_any:
+                        evidences.append({
+                            "law_name": law_name,
+                            "article": "全般照合",
+                            "status": status_text,
+                            "found": False,
+                            "delegated_evidences": []
+                        })
 
-                        st.write("🤖 **[Step 3/3]** Gemini 3.8 Flash による条文照合・査定中...")
-                        report = audit_with_gemini(effective_api_key, user_text, evidences, tracker)
-                        status_box.update(label="🎉 法令監査が完了しました！", state="complete", expanded=False)
+                    time.sleep(0.2)
 
-                st.markdown("### 📊 法令チェック・指摘フィードバックレポート")
-                st.markdown(report)
-                st.caption("※ 本フィードバックはAIによる法令条文の機械的照合結果（情報提供）です。個別具体的な法的対応・判断については、必ず専門家にご相談ください。")
+                st.write("🤖 **[Step 3/3]** Gemini 3.8 Flash による条文照合・査定中...")
+                report = audit_with_gemini(effective_api_key, user_text, evidences, tracker)
+                status_box.update(label="🎉 法令監査が完了しました！", state="complete", expanded=False)
 
-                tab_evidence, tab_stats = st.tabs(["📚 参照した確定条文エビデンス", "📈 トークン消費統計"])
+            # レポート表示エリア
+            st.markdown("### 📊 法令チェック・指摘フィードバックレポート")
+            st.markdown(report)
+            st.caption("※ 本フィードバックはAIによる法令条文の機械的照合結果（情報提供）です。個別具体的な法的対応・判断については、必ず専門家にご相談ください。")
 
-                with tab_evidence:
-                    for idx, ev in enumerate(evidences, 1):
-                        if ev.get("found"):
-                            with st.expander(f"【条文 {idx}】 {ev['law_name']} {ev.get('title', '')} {ev.get('caption', '')} ({ev.get('status', '')})"):
-                                st.text(ev.get("body", ""))
-                                for dev in ev.get("delegated_evidences", []):
-                                    if dev.get("found"):
-                                        st.markdown(f"**関連省令**: {dev['law_name']} {dev['article']}")
-                                        st.text(dev.get("body", ""))
-                        else:
-                            st.info(f"{ev['law_name']}: 条文に基づく該当データなし")
+            # タブでエビデンスと統計を表示
+            tab_evidence, tab_stats = st.tabs(["📚 参照した確定条文エビデンス", "📈 トークン消費統計"])
 
-                with tab_stats:
-                    st.info(tracker.summary())
+            with tab_evidence:
+                for idx, ev in enumerate(evidences, 1):
+                    if ev.get("found"):
+                        with st.expander(f"【条文 {idx}】 {ev['law_name']} {ev.get('title', '')} {ev.get('caption', '')} ({ev.get('status', '')})"):
+                            st.text(ev.get("body", ""))
+                            for dev in ev.get("delegated_evidences", []):
+                                if dev.get("found"):
+                                    st.markdown(f"**関連省令**: {dev['law_name']} {dev['article']}")
+                                    st.text(dev.get("body", ""))
+                    else:
+                        st.info(f"{ev['law_name']}: 条文に基づく該当データなし")
+
+            with tab_stats:
+                st.info(tracker.summary())
 
     # =====================================================================
     # TAB 2: 当ツールの仕組み・活用ガイド画面（独立した別タブ）
     # =====================================================================
     with tab2:
-        st.markdown("""
-<div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; margin-top: 10px;">
+        st.markdown(
+            """
+<div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; margin-top: 24px;">
     <h2 style="color: #0f172a; font-size: 1.5rem; margin-bottom: 16px;">📚 当ツールの仕組みと法令チェック活用ガイド</h2>
     <p style="color: #334155; line-height: 1.7;">
         「e-Gov直結 法令整合性チェッカー」は、契約書ドラフト、就業規則、社内規定、Webメディアの法令記述などに含まれる法的な主張を、<strong>デジタル庁の「e-Gov 法令API Version 2」</strong>から取得した確定現行法データとリアルタイムで照合・検証するWebサービスです。
@@ -1100,7 +1091,9 @@ def main():
         <p style="color: #475569; margin-top: 0;">A. いいえ、一切ありません。本システムは Google Gemini API の有料・商用規約に準拠して通信を行っているため、ユーザー様が送信した入力データが Google 社等の AI モデルの二次学習・蓄積に使用されることはありません。安心してご利用ください。</p>
     </div>
 </div>
-""", unsafe_allow_html=True)
+""",
+            unsafe_allow_html=True
+        )
 
     # =====================================================================
     # TAB 3: 法改正解説・ブログ画面
@@ -1108,7 +1101,7 @@ def main():
     with tab3:
         render_news_section()
 
-    # --- 6. 法的ガードレール・免責事項（最下部） ---
+    # --- 4. 【最重要】非弁行為対策・法的ガードレール（画面最下部に配置） ---
     st.markdown("---")
     st.markdown(
         """
@@ -1119,8 +1112,8 @@ def main():
             </div>
             <div style="font-size: 12.5px; color: #78350f; line-height: 1.65;">
                 <ul style="margin: 0; padding-left: 18px;">
-                    <li><b>非弁行為（弁護士法第72条）の防止</b>: 本システムは政府が提供する「e-Gov法令API」の確定条文データおよび行政ガイドラインに基づき、入力文章と法令との形式的・一般的な整合性を機械的に照合・補助する<b>情報提供・業務補助ツール</b>です。個別具体的な事案に対する法的判断（法的鑑定・指示）や、訴訟・交渉等の法的権利義務に関する個別対応を行うものではなく、弁護士法第72条に抵触する一切の行為を行いません。</li>
-                    <li><b>専門家への相談</b>: AIによる出力結果は法的鑑定ではなく、その完全性・個別適合性を法的に保証するものではありません。契約書の締結、就業規則・社内規定の改定、各種許認可対応等の最終的な決定・意思決定にあたっては、<b>必ず弁護士、社会保険労務士、税理士等の各専門家の指導・助言のもと、ご自身の責任においてご判断ください。</b></li>
+                    <li><b>非弁行為（弁護士法第72条）の防止</b>：本システムは国が提供する「e-Gov法令API」の公式条文データおよび公開指針等に基づき、入力文章と法令との形式的・一般的な整合性を機械的に照合・添削支援する<b>情報提供・業務補助ツール</b>です。個別具体的な事案に対する法的判断（法的鑑定・助言）、紛争処理、権利義務関係の確定、交渉等の法律事務を取り扱うものではなく、弁護士法第72条に抵触する一切の行為を行いません。</li>
+                    <li><b>有資格専門家への相談</b>：AIによる出力結果は法的助言ではなく、その完全性・個別妥当性を法的に保証するものではありません。契約締結、就業規則・社内規程の改定、労使紛争対応等の最終的な判断・意思決定にあたっては、<b>必ず弁護士、社会保険労務士、税理士等の各種有資格専門家にご相談の上、ご自身の責任においてご判断ください。</b></li>
                 </ul>
             </div>
         </div>
@@ -1131,7 +1124,7 @@ def main():
     # フッター
     st.markdown(
         "<div style='text-align: center; font-size: 12px; color: #6b7280;'>"
-        "© 2026 e-Gov直結 法令整合性チェッカー | 本サービスは業務補助を目的とした情報提供ツールであり、法的鑑定・法的判断を提供するものではありません。<br>"
+        "© 2026 e-Gov直結 法令整合性チェッカー | 本サービスは業務補助を目的とした情報提供ツールであり、法的鑑定・法的助言を提供するものではありません。<br>"
         "Powered by e-Gov 法令API Version 2 & Google Gemini 3.8 Flash"
         "</div>",
         unsafe_allow_html=True
