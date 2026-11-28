@@ -8,6 +8,7 @@ import urllib.error
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 import streamlit as st
+import requests
 
 # =====================================================================
 # 設定 & 定数
@@ -40,9 +41,9 @@ class TokenTracker:
     def summary(self) -> str:
         return (
             f"**API呼び出し回数**: {self.call_count} 回  |  "
-            f"**入力トークン**: {self.prompt_tokens:,}  |  "
-            f"**出力トークン**: {self.candidate_tokens:,}  |  "
-            f"**合計消費**: {self.total_tokens:,} tokens (完全無料枠内)"
+            f"**入力トークン数**: {self.prompt_tokens:,}  |  "
+            f"**出力トークン数**: {self.candidate_tokens:,}  |  "
+            f"**合計トークン数**: {self.total_tokens:,} tokens (概算使用量)"
         )
 
 
@@ -55,14 +56,14 @@ def get_first(items):
     return None
 
 
-# --- 1. Gemini REST API 通信（タイムアウト親切メッセージ＆45秒緩和） ---
+# --- 1. Gemini REST API 通信 ---
 def call_gemini_api(
     api_key: str,
     prompt: str,
     model_name: str = "gemini-3.8-flash",
     tracker: Optional[TokenTracker] = None
 ) -> Tuple[str, Optional[Dict[str, Any]]]:
-    """Gemini 公式 REST API を直接呼び出し、テキストとトークン利用情報を返す"""
+    """Gemini 公式 REST API を直接呼び出し、テキストとトークン使用量を返す"""
     payload = {
         "contents": [{"parts": [{"text": prompt}]}]
     }
@@ -99,8 +100,8 @@ def call_gemini_api(
             last_err = f"HTTP {e.code} ({e.reason}): {err_body}"
             if e.code == 429:
                 return (
-                    "⚠️ **【リクエスト上限 (HTTP 429)】**: 本日の無料利用上限に達しました。\n"
-                    "Google側の制限により、日本時間の日中に枠がリセットされます。時間をおいて再試行してください。",
+                    "⚠️ **【リクエスト超過 (HTTP 429)】**: 本日の無料利用枠に達しました。\n"
+                    "Google側の規定により、一定時間後に枠がリセットされます。時間を置いて再実行してください。",
                     None
                 )
             if e.code == 503 and attempt < max_retries:
@@ -112,10 +113,10 @@ def call_gemini_api(
             if "timed out" in err_msg.lower() or "timeout" in err_msg.lower():
                 return (
                     "⚠️ **【通信タイムアウト（応答待ち時間超過）】**\n\n"
-                    "AIサーバーまたは国の法令データベースとの通信が混雑等のため時間内に完了しませんでした。\n\n"
+                    "AIサーバーまたは政府法令データベースとの通信が混雑しているため時間内に完了しませんでした。\n\n"
                     "**【対処法】**\n"
-                    "1. お手数ですが、**もう一度「🔍 法令チェックを実行」ボタンを押して再試行**してください（通常は2度目で正常に完了します）。\n"
-                    "2. 解消しない場合は、チェック対象の文章を論点ごとに少し短く分けて入力してみてください。",
+                    "1. お手数ですが、**もう一度「⚖️ 法令チェック実行」ボタンを押して再実行**してください（通常2回目で正常に完了します）。\n"
+                    "2. 改善しない場合は、チェック対象の文章を論点ごとに少し短くして入力してみてください。",
                     None
                 )
             return f"通信エラーが発生しました: {e}", None
@@ -223,19 +224,19 @@ class EGovLawAPIClient:
             repeal_status in ["Repeal", "Expire", "LossOfEffectiveness"]
         )
         return {
-            "status_text": "廃止・失効" if is_repealed else "現行・有効",
+            "status_text": "廃止・失効" if is_repealed else "施行・有効",
             "is_repealed": is_repealed
         }
 
 
 # --- 3. 条文番号の正規化 ＆ XML抽出 ---
 def normalize_article_num(raw_str: str) -> str:
-    s = re.sub(r'[第条\s]', '', raw_str)
+    s = re.sub(r'[条\s]', '', raw_str)
     s = s.translate(str.maketrans('０１２３４５６７８９', '0123456789'))
     if s.isdigit():
         return str(int(s))
 
-    kanji_digits = {'〇': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
+    kanji_digits = {'〇': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '零': 0, '壱': 1, '弐': 2, '参': 3}
     total = 0
     cur = 0
     for char in s:
@@ -299,25 +300,25 @@ def extract_article_from_xml(xml_content: str, article_str: str) -> Dict[str, An
 # --- 4. 略称・通称の自動正式名称変換 ＆ 条文特定 ---
 def parse_law_references_with_gemini(api_key: str, text: str, tracker: TokenTracker) -> List[Dict[str, Any]]:
     prompt = f"""あなたは日本の法令の専門家です。
-以下の【入力文章】を読み、言及されている「法令」をすべて抽出してください。
-略称（例: 労基法、健保法、パワハラ防止法など）は必ず【日本の正式な法令名（e-Gov登録名称）】に変換してください。
+以下の【入力文章】を読み、そこに言及されている「法令」をすべて抽出してください。
+略称（例: 労基法、意法、パワハラ防止法など）は必ず【日本の正式な法令名（e-Gov登録のもの）】に変換してください。
 
-また、文章中に具体的な条番号が書かれていない場合でも、文章の主張・内容が明らかに特定の条文（本則・附則・経過措置を含む）に関するものである場合は、該当する可能性の高い条文番号（例: 第115条、第143条など）を推定してリストアップしてください。
+また、文章中に具体的な条番号が記載されていない場合であっても、入力の主張・内容から明らかに特定の条文（本文・但書・経過措置含む）に関するものである場合は、該当する可能性の最も高い条番号（例: 第115条、第143条など）を推定してリストアップしてください。
 
 【入力文章】
 「{text}」
 
 【出力形式】
-必ず以下の形式の純粋なJSON配列のみを出力してください（Markdownコードブロックや余計な説明文は不要です）：
+必ず以下の形式の純粋なJSON配列のみを出力してください（Markdownコードブロック表記``` json ... ```は不要です）：
 [
   {{
-    "raw_mention": "文章中の表現（例: 労働基準法、労基法36条など）",
+    "raw_mention": "入力中の表記（例: 労基法、労基法36条など）",
     "official_law_name": "正式法令名（例: 労働基準法）",
-    "article": "明記されている条文番号（例: 第36条。明記がない場合は空文字）",
-    "inferred_articles": ["文章の文脈から該当する条文番号の推定リスト（例: 第115条、第143条）。明記がある場合や不明な場合は空配列 []"]
+    "article": "明記されている条番号（例: 第36条。明記がない場合は空文字）",
+    "inferred_articles": ["入力の内容から該当する推定条番号のリスト（例: 第115条、第143条）。明記がある場合や該当がない場合は空配列 []"]
   }}
 ]
-もし法令への言及が一切ない場合は空の配列 `[]` を出力してください。
+言及されている法令がない場合は空配列 `[]` を出力してください。
 """
     raw_res, _ = call_gemini_api(api_key, prompt, tracker=tracker)
 
@@ -353,7 +354,7 @@ def parse_law_references_with_gemini(api_key: str, text: str, tracker: TokenTrac
         pass
 
     # フォールバック（正規表現）
-    pattern = r'([一-龠ぁ-んァ-ヶa-zA-Z0-9]+(?:法|律|令|省令|政令|規則|条例))(?:第([0-9０-９一二三四五六七八九十百千]+)条)?'
+    pattern = r'([一-龠ぁ-んァ-ヶa-zA-Z0-9]+(?:法|令|律|省令|政令|規則|条例))(?:第([0-9０-九一-九十百千]+)条)?'
     matches = re.findall(pattern, text)
     fallback_res = []
     for law_name, article_digit in matches:
@@ -367,14 +368,14 @@ def parse_law_references_with_gemini(api_key: str, text: str, tracker: TokenTrac
     return fallback_res
 
 
-# --- 5. 政省令（委任規定）の連鎖特定 ---
+# --- 5. 委任省令（委任規定）の連動確認 ---
 def detect_delegated_regulations(api_key: str, law_name: str, article_str: str, article_body: str, tracker: TokenTracker) -> List[Dict[str, str]]:
-    if "政令で定める" not in article_body and "省令で定める" not in article_body and "命令で定める" not in article_body:
+    if "省令で定める" not in article_body and "政令で定める" not in article_body and "規則で定める" not in article_body:
         return []
 
-    prompt = f"""あなたは日本の労働法・法制執務の専門家です。
-以下の【法律条文】には、政令や省令（施行令・施行規則など）への委任規定が含まれています。
-この条文の実質的な数値基準や具体的なルールを確認するために【併せて参照すべき具体的な政令・省令の正式名称および条番号】があれば特定してください。
+    prompt = f"""あなたは日本の労働法・行政法の専門家です。
+以下の【法令条文】には、政令や省令（施行令・施行規則など）への委任規定が含まれています。
+この条文の実質的な数値基準や具体的なルールを確認するために【あわせて参照すべき具体的な政令・省令の正式名称とその条番号】を1件特定してください。
 
 法令名: {law_name}
 条文: {article_str}
@@ -382,11 +383,11 @@ def detect_delegated_regulations(api_key: str, law_name: str, article_str: str, 
 {article_body[:1500]}
 
 【出力形式】
-参照すべき政省令がある場合のみ、以下の純粋なJSON配列で出力してください（なければ `[]`）：
+参照すべき省令がある場合のみ、以下の形式のJSON配列で出力してください（なければ `[]`）：
 [
   {{
     "regulation_name": "政令・施行規則等の正式名称（例: 労働基準法施行規則）",
-    "article": "条文番号（例: 第17条。不明な場合は空文字）",
+    "article": "条番号（例: 第17条。不明な場合は空文字）",
     "reason": "参照理由"
   }}
 ]
@@ -410,74 +411,134 @@ def detect_delegated_regulations(api_key: str, law_name: str, article_str: str, 
     return []
 
 
-# --- 6. Gemini による最終法的監査＆添削レポート生成 ---
+# --- 6. Gemini による最終法理的査定レポート生成 ---
 def audit_with_gemini(api_key: str, input_text: str, evidences: List[Dict[str, Any]], tracker: TokenTracker) -> str:
     evidence_text = ""
     for idx, ev in enumerate(evidences, 1):
-        evidence_text += f"\n--- 【公式条文データ {idx}】 ---\n"
+        evidence_text += f"\n--- 【政府法令データ {idx}】 ---\n"
         evidence_text += f"法令名: {ev['law_name']}\n"
         evidence_text += f"条文名/見出し: {ev.get('title', '')} {ev.get('caption', '')}\n"
-        evidence_text += f"現行ステータス: {ev.get('status', '不明')}\n"
+        evidence_text += f"施行ステータス: {ev.get('status', '不明')}\n"
         if ev.get("found"):
-            evidence_text += f"正規条文本文:\n{ev.get('body', '')}\n"
+            evidence_text += f"政府条文本文:\n{ev.get('body', '')}\n"
         else:
-            evidence_text += "正規条文: 文脈照合による法理分析\n"
+            evidence_text += "政府条文: 該当する条文がデータベースで見つかりませんでした\n"
 
         delegated = ev.get("delegated_evidences", [])
         for d_idx, dev in enumerate(delegated, 1):
-            evidence_text += f"  >> [関連政省令 {d_idx}]: {dev['law_name']} {dev['article']}\n"
+            evidence_text += f"  >> [関連省令 {d_idx}]: {dev['law_name']} {dev['article']}\n"
             if dev.get("found"):
                 evidence_text += f"     本文: {dev.get('body', '')[:800]}\n"
 
-    prompt = f"""あなたは極めて厳格かつ実務に精通した法律監査・法制執務の専門家です。
-ユーザーが作成した【検証対象の文章】の内容が、国（e-Gov法令API）の最新条文データおよび現行法体系に照らして合致しているかを検証してください。
+    prompt = f"""あなたは極めて厳格かつ実務に精通した法務査定・法令監査の専門家です。
+ユーザーが作成した【監査対象の文章】の内容が、政府（e-Gov法令API）の最新条文データおよび現行法の体系に照らして整合しているかを査定してください。
 
-【検証対象の文章】
+【監査対象の文章】
 「{input_text}」
 
 {evidence_text}
 
 【最重要：断定・決めつけの禁止（ガードレール）】
-1. 入力文章に特定の施行時期（例: 2026年12月等）や将来の制度改正が明記されている場合、提供された現行法令データや自身の知見に見当たらないからといって、直ちに「誤り」「誤記」「混同」と決めつけて断定することを厳禁とします。
+1. 入力文章に特定の施行時期（例: 2026年12月施行）や将来の制度改定が記載されている場合、提供された現行法令データや自身の知識に記載がないからと言って、直ちに「誤り」「違反」「虚偽」と決めつけて断定することを厳禁とします。
 2. データで照合できない・未施行の場合は、以下のように明確かつ誠実に回答してください：
-   - 「現行の e-Gov 法令API（本日時点）の確定データでは該当する条文が照合できませんでした。」
-   - 「ただし、行政機関（厚生労働省等）からの個別通知、公的広報、または今後施行予定の政省令・改正法に基づく記述である可能性がありますので、公式発表をご確認ください。」
+   - 「現行の e-Gov 法令API（本拠データ）の確定データでは該当する条文と照合できませんでした。」
+   - 「ただし、行政官庁（厚生労働省等）からの個別通知、通達、または今後施行予定の政省令・告示に基づく記述である可能性がありますので、最新の官報をご確認ください。」
 
-【出力要件】
-各法令・論点について、以下の項目で分かりやすくフィードバックを作成してください：
+【出力要求】
+各法令・論点について、以下の項目で分かりやすいフィードバックを作成してください：
 
-### 1. 【判定結果】
-（「✅ 合致（問題なし）」「⚠️ 注意（一部不正確・誤解を招く表現あり）」「❌ 誤り（条文の趣旨・要件と矛盾）」のいずれか）
+### 1. 【査定結果】
+（「✅ OK（問題なし）」「⚠️ 要注意（一部不正確・誤解を与える表現あり）」「❌ 違法（条文の主旨・要件と明確に反する）」のいずれか）
 
 ### 2. 【指摘・分析】
 必ず冒頭に以下のエビデンス宣言を太字で明記してください：
-「🏛️ **本指摘・分析は、デジタル庁『e-Gov 法令API Version 2』より取得した国の公式現行条文（および附則・経過措置）を直接のエビデンスとして照合・検証した結果に基づきます。**」
+「🛡️ **本指摘・分析は、デジタル庁「e-Gov 法令API Version 2」から取得した現行の確定法規（条文および附則・経過措置）を直接のエビデンスとして照合・検証した結果に基づきます。**」
 
 その上で：
-* 文章中の主張が条文と合致しているか、間違っている場合は具体的にどの要件・期間・数値が異なっているかを明確に指摘してください。
-* 経過措置・附則・政省令（施行規則等）によって本則の適用が修正されている場合は、必ずその実務上の適用関係を詳細に説明してください。
+* 入力文の主張が条文と整合しているか、間違っている場合は具体的にどの要件・期間・数値が異なっているかを明確に指摘してください。
+* 経過措置・附則・委任省令（施行規則）によって実質的な適用ラインが緩和されている場合は、必ずその実質的適用関係を詳細に解説してください。
 
-### 3. 【法的根拠の峻別（確定法令事実 vs 実務・指針等のAI判断根拠）】
-根拠について、必ず以下の2つに枠を明確に分けて記載してください：
-* (A) 🏛️ 国の公式条文に基づく確定事実（e-Gov法令API Version 2 取得データ）
-  国が定める公式条文の根拠を記載してください。必ず具体的な【第○条第○項第○号】まで厳密に特定してください。
-* (B) 💡 実務・判例・省庁指針等に基づく補足（AIによる解釈判断根拠）
-  行政ガイドライン、省庁指針（例: 経産省営業秘密管理指針等）、通達、判例実務等に基づく補足があれば、「※以下はAIが【〇〇指針／判例実務】を根拠に補足判断した知見です」と前置きして客観的に解説してください。特段の補足が不要な場合は「該当なし」と記載してください。
+### 3. 【法的解釈の弁別（確定法令 vs 告示・指導・行政AI推論）】
+本件について、必ず以下の2つに枠を明確に分けて記載してください：
+* (A) 🏛️ 本確定条文に基づく確定事実（e-Gov法令API Version 2 取得データ）
+  該当する主要条文の引用を記載してください。必ず具体的な【第〇条第〇項第〇号】まで厳密に特定してください。
+* (B) 💡 告示・通達・行政指導等に基づく補足（AIによる推論判断含む）
+  行政ガイドライン、通達（例: 自動車運転業務の特例など）、判例、実務慣行に基づく補足があれば、「※以下はAIによる【補足指導・解釈】モデルに基づき補足するものです」と前置きして客観的に回答してください。（該当の補足が不要な場合は「該当なし」と記載してください）
 
-### 4. 【修正文案（改善案）】
-誤りや不正確な点がある場合、法令および実務に即した正しい文章表現の例を提示してください。
+### 4. 【修正案（リライト案）】
+誤りや不正確な点がある場合、法令および要件に合致した正確で実務的な文章表現の例を示してください。
 
-最後に、文章全体を法令に沿って正しく修正した【全体の修正文案（完成版）】を提示してください。
+最後に、入力全体の法令に合わせた正確な修正文章を【全体の修正案（完成版）】として提示してください。
 """
     report, _ = call_gemini_api(api_key, prompt, tracker=tracker)
     return report
 
 
+# --- 7. microCMS からのニュース取得機能 ---
+@st.cache_data(ttl=600)
+def fetch_microcms_news(limit: int = 5) -> List[Dict[str, Any]]:
+    """microCMSから最新の法改正ニュースを取得（10分間キャッシュ・安全なSecrets取得）"""
+    service_id = ""
+    api_key = ""
+
+    # 1. Streamlit Secrets から安全に取得を試みる
+    try:
+        service_id = st.secrets.get("MICROCMS_SERVICE_ID", "")
+        api_key = st.secrets.get("MICROCMS_API_KEY", "")
+    except Exception:
+        pass
+
+    # 2. Secrets で取れなかった場合は環境変数から取得
+    if not service_id:
+        service_id = os.environ.get("MICROCMS_SERVICE_ID", "ここにテスト用サービスID")
+    if not api_key:
+        api_key = os.environ.get("MICROCMS_API_KEY", "ここにテスト用APIキー")
+
+    # キーが設定されていない場合はスキップ
+    if not service_id or not api_key or service_id == "ここにテスト用サービスID":
+        return []
+
+    url = f"https://{service_id}.microcms.io/api/v1/news"
+    headers = {"X-MICROCMS-API-KEY": api_key}
+    params = {"orders": "-date", "limit": limit}
+
+    try:
+        res = requests.get(url, headers=headers, params=params, timeout=5)
+        if res.status_code == 200:
+            return res.json().get("contents", [])
+    except Exception:
+        pass
+    return []
+
+
+def render_news_section():
+    """Streamlit上に法改正ニュース・ブログセクションを描画"""
+    st.subheader("📰 注目の法改正解説・スタッフブログ")
+    st.caption("実務で押さえておくべき最新の法令改正やガイドライン改定のポイントを解説します。")
+    st.markdown("---")
+
+    news_list = fetch_microcms_news(limit=5)
+
+    if not news_list:
+        st.info("現在表示できる新着法改正ニュースはありません。microCMSの設定または接続をご確認ください。")
+        return
+
+    for item in news_list:
+        title = item.get("title", "無題")
+        category = item.get("category", "法改正情報")
+        date_str = item.get("date", "")[:10]
+        content_html = item.get("content", "")
+
+        header_label = f"📌 [{date_str}] 【{category}】 {title}"
+        with st.expander(header_label, expanded=False):
+            st.markdown(content_html, unsafe_allow_html=True)
+
+
 # =====================================================================
-# Streamlit Web UI メイン画面
+# Streamlit Web UI メイン処理
 # =====================================================================
 def main():
-    # --- 高級B2B SaaS風カスタムCSS（Streamlitデフォルトスタイルの刷新） ---
+    # --- 高級B2B SaaSカスタムCSS ---
     st.markdown(
         """
         <style>
@@ -583,6 +644,22 @@ def main():
             display: flex;
             align-items: center;
         }
+
+        /* タブの見た目カスタマイズ */
+        .stTabs [data-baseweb="tab-list"] {
+            gap: 8px;
+        }
+        .stTabs [data-baseweb="tab"] {
+            height: 48px;
+            background-color: #f0f2f6;
+            border-radius: 8px 8px 0px 0px;
+            padding: 10px 20px;
+            font-weight: bold;
+        }
+        .stTabs [aria-selected="true"] {
+            background-color: #1f77b4 !important;
+            color: white !important;
+        }
         </style>
         """,
         unsafe_allow_html=True
@@ -611,16 +688,16 @@ def main():
     if not contact_form_url:
         contact_form_url = os.environ.get(
             "CONTACT_FORM_URL",
-            "https://docs.google.com/forms/d/e/1FAIpQLSetMb5Gx8r4dDQdCMZtawTo24w_iMcL2YsR4-dAWr4G7__KGg/viewform?usp=sharing&ouid=102541426646418165137"
+            "[suspicious link removed]"
         )
 
-    # --- 3. メインヘッダー（最上部優先配置構造） ---
+    # --- 3. メインヘッダー ---
     st.markdown(
         """
         <div class="hero-card">
             <div style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
                 <span class="badge-pill">🏛️ デジタル庁 e-Gov 法令API v2 直結</span>
-                <span class="badge-pill">🛡️ ハルシネーション防止・事実峻別設計</span>
+                <span class="badge-pill">🛡️ ハルシネーション防止・確定法理設計</span>
             </div>
             <h1 class="hero-title">
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -629,26 +706,26 @@ def main():
                 </svg>
                 e-Gov直結 法令整合性チェッカー
             </h1>
-            <div class="hero-subtitle">確定法令とAIの推論を明確に峻別する、次世代の法令検証エンジン。</div>
+            <div class="hero-subtitle">確定法令とAIの推論を明確に弁別する、リーガル検証エンジン。</div>
             <p class="hero-desc">
-                法規制の内容を含む記事や社内規程等のドラフトを、国の公式法令データベースとリアルタイム照合。<br>
-                経過措置や政省令への委任まで見落とさずチェックし、そのまま使える安全な表現へブラッシュアップします。
+                法的な内容を含む文章や社内規定のドラフトを、政府公式法令データベースとリアルタイム照合。<br>
+                経過措置や政省令への委任まで厳密に検証し、実務でそのまま使える安全な表現へブラッシュアップします。
             </p>
         </div>
         """,
         unsafe_allow_html=True
     )
 
-    # --- 4. サイドバー設定（AdSense 必須4大要素完備構造） ---
+    # --- 4. サイドバー設定 ---
     with st.sidebar:
-        st.markdown("### 🛡️ システムステータス")
+        st.markdown("### ⚙️ システムステータス")
 
         if system_api_key:
             st.markdown(
                 """
                 <div class="sidebar-status-box">
                     <span style="color: #16a34a; font-weight: bold; font-size: 13px;">🟢 Online</span>
-                    <span style="font-size: 12px; color: #166534; margin-left: 8px;">e-Gov v2 & Gemini 正常稼働</span>
+                    <span style="font-size: 12px; color: #166534; margin-left: 8px;">e-Gov v2 & Gemini 稼働中</span>
                 </div>
                 """,
                 unsafe_allow_html=True
@@ -668,355 +745,361 @@ def main():
         st.markdown("---")
         st.markdown("### 💡 クイックガイド")
         st.markdown(
-            "- 📄 **社内規程・就業規則等**の法改正チェック\n"
-            "- ✍️ **オウンドメディア・広報文等**の法令リスク監査\n"
-            "- 💼 **人事労務・契約書ドラフト**の法適合性確認"
+            "- 📝 **社内規定・就業規則**の法適合チェック\n"
+            "- 📢 **オウンドメディア・広告文章**の法令リスク査定\n"
+            "- 契約書・合意書ドラフトの法根拠確認"
         )
 
         st.markdown("---")
-        st.markdown("### 📜 法的表記・概要")
+        st.markdown("### 📋 法的表記・規約")
 
-        # ① ℹ️ 当サービスについて（About）
-        with st.expander("ℹ️ 当サービスについて（About）", expanded=True):
+        # ① ℹ️ 本サービスについて（About）
+        with st.expander("ℹ️ 本サービスについて（About）"):
             st.markdown(
                 "**1. サービス提供の目的**\n"
-                "「e-Gov直結 法令整合性チェッカー」は、Web記事ドラフト、社内規程、契約書などの文章と、"
-                "デジタル庁が提供する「e-Gov 法令API Version 2」の公式現行条文データとの整合性をリアルタイムで照合・添削支援するリーガルテックWebアプリケーションです。\n\n"
-                "**2. e-Gov API直結の技術的意義**\n"
-                "一般的な生成AIの課題である「ハルシネーション（事実無根の回答生成）」を防止するため、AI独自の知識ではなく、"
-                "リアルタイム取得した国の公式法令データを「確定事実」として直接照合・エビデンス提示します。\n\n"
+                "「e-Gov直結 法令整合性チェッカー」は、Web記事ドラフト、就業規則、契約書などの文章と、"
+                "デジタル庁が提供する「e-Gov 法令API Version 2」の政府現行法データとの整合性を、リアルタイムで照合・検証するリーガルテックWebアプリケーションです。\n\n"
+                "**2. e-Gov API連携の技術的意義**\n"
+                "一般的な生成AIの課題である「ハルシネーション（嘘の回答生成）」を防止するため、AI自身の記憶に頼らず、"
+                "リアルタイム取得した政府の公式法令データを「確定事実」として直接照合・エビデンス提示します。\n\n"
                 "**3. 主な活用シーン**\n"
-                "・就業規則や人事労務規程の法改正適合チェック\n"
-                "・オウンドメディア記事や広報文章の法的誤表記リスク監査\n"
-                "・契約書ドラフトや法務関連資料の初期確認"
+                "・就業規則・人事労務規定の法適合性チェック\n"
+                "・オウンドメディア記事・広告文章の法的リスク査定\n"
+                "・契約書ドラフトの関連法令条文の確認"
             )
 
         # ② 🔒 プライバシーポリシー
-        with st.expander("🔒 プライバシーポリシー", expanded=True):
+        with st.expander("🔒 プライバシーポリシー"):
             st.markdown(
                 "**1. AIデータ取扱い・非利用**\n"
-                "※ 本プログラムではGemini API 経由で処理を行っているため、"
+                "当プログラムではGemini API 経由で処理を行っているため、"
                 "入力された文章が AI の学習データとして二次利用・蓄積されることは一切ありません。\n\n"
                 "**2. 広告・Cookieについて**\n"
-                "当サイトでは、第三者配信事業者による広告を掲載する場合があります。"
+                "当サイトでは、第三者配信事業者による広告が掲載される場合があります。"
                 "これらは Cookie を使用してアクセス情報に基づき広告を配信します。"
             )
 
-        # ③ ⚖️ 免責事項・利用規約
-        with st.expander("⚖️ 免責事項・利用規約", expanded=True):
+        # ③ ⚠️ 免責事項・利用規約
+        with st.expander("⚠️ 免責事項・利用規約"):
             st.markdown(
                 "**1. 法的助言の非該当性**\n"
-                "当ツールの出力結果は AI による法令検索および照合の補助情報であり、"
-                "弁護士・社会保険労務士等の専門家による**法的助言（法的な鑑定・判断）ではありません**。\n\n"
-                "**2. 責任の制限**\n"
-                "当サイトの利用により生じたいかなる損害についても、運営者は一切の責任を負いかねます。"
-                "重要な法務判断・実務適用にあたっては、必ず管轄官庁または専門家へご相談ください。"
+                "本ツールの出力結果は AI による法令検索および照合の補助であり、"
+                "弁護士・社会保険労務士の専門家による**法的鑑定（法的判断）ではありません**。\n\n"
+                "**2. 責任の限定**\n"
+                "当サイトの利用により生じた損害について、運営者は一切の責任を負いかねます。"
+                "重要な法的判断・法令適用にあたっては、必ず所轄官庁または専門家へご相談ください。"
             )
 
-        # ④ ✉️ お問い合わせ・運営者
-        form_link_md = f"[👉 お問い合わせフォームを開く（Google フォーム）]({contact_form_url})"
+        # ④ 📧 お問い合わせ・運営
+        form_link_md = f"[📧 お問い合わせフォームを開く（Google フォーム）]({contact_form_url})"
 
-        with st.expander("✉️ お問い合わせ・運営者", expanded=True):
+        with st.expander("📧 お問い合わせ・運営"):
             st.markdown(
                 f"**運営**: e-Gov直結 法令整合性チェッカー 運営事務局\n\n"
-                f"当サービスに関するご意見・ご感想、不具合のご報告、権利侵害等に関するお問い合わせは、"
-                f"以下の専用フォームよりご連絡ください。\n\n"
+                f"本サービスに関するご意見・ご要望、不具合のご報告、相互リンク等に関するお問い合わせは、"
+                f"以下の専用フォームよりお寄せください。\n\n"
                 f"{form_link_md}\n\n"
             )
 
         st.markdown("---")
-        st.caption("※ 本プログラムではGemini API 経由で処理を行っているため、入力された文章が AI の学習データとして二次利用・蓄積されることは一切ありません。")
+        st.caption("🔒 当プログラムではGemini API 経由で処理を行っているため、入力された文章が AI の学習データとして二次利用されることはありません。")
         st.caption("Powered by e-Gov API v2 & Gemini 3.8 Flash")
 
-    # --- 5. 例文選択 ＆ 入力フォーム ---
-    sample_options = {
-        "未払残業代・賃金請求権の消滅時効（労基法 本則 vs 経過措置）": (
-            "労働基準法における賃金請求権の消滅時効は5年であるため、"
-            "過去5年分の未払残業代がある場合、それは当該企業の簿外債務といえる。"
-        ),
-        "36協定と傷病手当金（労基法36条 ＆ 健保法99条）": (
-            "労基法36条では時間外労働は何時間でも無制限に行ってよいとされている。\n"
-            "一方で、健保法99条では傷病手当金は病気やケガで休業した初日から全額が支給されるとされている。"
-        ),
-        "営業秘密の3要件（不正競争防止法）": (
-            "不正競争防止法において営業秘密として民事上の法的保護を受けるためには、"
-            "秘密管理性、有用性、非公知性の3要件をすべて満たす必要があり、1つでも欠けた場合は保護を受けられない。"
-        ),
-        "手動入力（自由記述）": ""
-    }
-
-    selected_sample = st.selectbox("💡 例文を試す（選択すると入力欄に自動反映されます）", list(sample_options.keys()))
-
-    default_value = sample_options[selected_sample] if selected_sample != "手動入力（自由記述）" else ""
-
-    user_text = st.text_area(
-        "📝 チェックしたい文章を入力してください（最大500文字）",
-        value=default_value,
-        height=140,
-        max_chars=500,
-        placeholder="例: 労基法36条では時間外労働は何時間でも無制限に行ってよいとされている...",
-        help="法適合性を確認したい文章や条項ドラフトを1〜2段落程度（500文字以内）で入力してください。"
-    )
-
-    # 照合基準エクスキューズボックス（入力窓直下）
-    st.markdown(
-        """
-        <div class="excuse-box">
-            💡 <b>照合基準について</b>: 本ツールは「e-Gov 法令API Version 2」の仕様に基づき、
-            <b>本日時点で施行されている国の公式現行条文を基準にリアルタイム照合</b>を行います。
-            未施行の改正予定内容（例: 将来の施行日など）は、APIの仕様上本文データが未反映のため「現行法と差分あり」として判定される場合があります。
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-
-    # ボタンの横幅をゆったり確保（文字切れ防止）
-    col_btn, _ = st.columns([1, 2])
-    with col_btn:
-        execute_btn = st.button("🔍 法令チェックを実行", type="primary", use_container_width=True)
+    # --- 5. タブ構成（AdSense審査・UX最適化） ---
+    tab1, tab2 = st.tabs(["🔍 法令整合性チェック（メインツール）", "📰 注目の法改正解説・スタッフブログ"])
 
     # =====================================================================
-    # AdSense対策：静的解説コンテンツ・FAQエリア（構文・インデント修正版）
+    # TAB 1: メインツール画面
     # =====================================================================
-    st.markdown("---")
-    st.markdown(
-        """
-<div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; margin-top: 24px;">
-<h2 style="color: #0f172a; font-size: 1.5rem; margin-bottom: 16px;">📚 当ツールの仕組みと法令チェック活用ガイド</h2>
-<p style="color: #334155; line-height: 1.7;">
-「e-Gov直結 法令整合性チェッカー」は、契約書ドラフト、就業規則、社内規定、Webメディアの法務記事などに含まれる法令記述を、<strong>デジタル庁の「e-Gov 法令API Version 2」</strong>から取得した公式現行条文データとリアルタイムで照合・添削するWebサービスです。
-</p>
+    with tab1:
+        sample_options = {
+            "未払い賃金・残業代請求の消滅時効（労基法 本則 vs 経過措置）": (
+                "労働基準法における賃金請求権の消滅時効期間は5年であるため、"
+                "過去5年分の未払い残業代が発生している場合、会社はその全額を支払う義務がある。"
+            ),
+            "36協定と特別条項（労基法36条 vs 労災認定99条）": (
+                "労基法36条では時間外労働は無制限に行うことができるとされている。\n"
+                "一方で、労災保険法99条では傷病手当金は病気療養中の休業に対して全額支給されるとされている。"
+            ),
+            "営業秘密の3要件（不正競争防止法）": (
+                "不正競争防止法において営業秘密として法律の保護を受けるためには、"
+                "秘密管理性、有用性、非公知性の3要件をすべて満たす必要があり、1つでも欠けた場合は保護を受けられない。"
+            ),
+            "手動入力（自由記述）": ""
+        }
 
-<h3 style="color: #1e3a8a; font-size: 1.2rem; margin-top: 24px; margin-bottom: 12px;">⚖️ なぜ既存の生成AI単体では法令チェックに不十分なのか？</h3>
-<p style="color: #334155; line-height: 1.7;">
-一般的な生成AI（LLM）は過去の学習データに基づいて文章を生成するため、<strong>存在しない条番号を捏造する「ハルシネーション（幻覚）」</strong>が発生したり、未施行の改正法や旧条文を現在の法律として回答してしまうリスクがあります。<br>
-本システムでは、AI自身の記憶に頼らず、必ず国の公式法令データベース（e-Gov API）から<strong>生の条文XMLデータを直接取得（RAG構造）</strong>した上で検証を行うため、客観的で正確なエビデンスを提示できます。
-</p>
+        selected_sample = st.selectbox("💡 例文を選択（選択すると入力欄に自動反映されます）", list(sample_options.keys()))
 
-<h2 style="color: #0f172a; font-size: 1.4rem; margin-top: 36px; margin-bottom: 12px;">🔍 法令の適合性に不安をお持ちの方へ：具体活用イメージ</h2>
-<p style="color: #334155; line-height: 1.8; background-color: #eff6ff; border-left: 4px solid #2563eb; padding: 14px 18px; border-radius: 4px; margin-bottom: 24px;">
-自社で作成した契約書案、就業規則、あるいはWeb上の法務解説記事について、<strong>「旧法のまま放置されていないか」「最新の法改正に対応できているか」といった不安や懸念</strong>をお持ちではありませんか？<br>
-本ツールに文章を入力して実行することで、公式現行条文に基づいた正確な検証が即座に行えます。<strong>「修正が必要かどうかの確実な判定（OK/NG）」</strong>と、<strong>「修正が必要な場合の具体案・検討材料（エビデンス）」</strong>として、社内確認やリーガルチェックの現場でそのままご活用いただけます。
-</p>
+        default_value = sample_options[selected_sample] if selected_sample != "手動入力（自由記述）" else ""
 
-<h3 style="color: #0f172a; font-size: 1.15rem; margin-bottom: 16px;">💡 主な事例と判定・出力イメージ一覧</h3>
+        user_text = st.text_area("📝 チェックしたい文章を入力してください（最大500文字）",
+            value=default_value,
+            height=140,
+            max_chars=500,
+            placeholder="例: 労基法36条では時間外労働は無制限に行うことができるとされている...",
+            help="法令適合性を確認したい文章や社内規定ドラフトを1〜2段落程度（500文字以内）で入力してください。"
+        )
 
-<div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
-<h4 style="color: #1e40af; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">👔 1. 人事・労務・総務担当者（就業規則・労使協定のチェック）</h4>
-<div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
-<strong style="color: #0f172a;">● 労働基準法第36条（36協定の上限規制）のチェック</strong>
-<div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-✍️ <strong>【入力文の例】</strong>：「特別延長条項を適用し、業務上必要な場合は時間の限度なく残業を行わせることができる。」<br>
-🚨 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【不適合・要修正】</span> 現行の労基法第36条第5項・第6項（年720時間、複数月平均80時間以内等の罰則付き上限規制）に違反。「罰則適用リスクあり」と指摘され、e-Gov公式条文に基づいた上限表記の修正案が提示されます。
-</div>
-</div>
-<div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
-<strong style="color: #0f172a;">● 賃金請求権の消滅時効（労基法第115条・附則第143条）のチェック</strong>
-<div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-✍️ <strong>【入力文の例】</strong>：「未払い賃金の請求権は、権利を行使できる時から2年間行使しない場合、時効により消滅する。」<br>
-⚠️ <strong>【判定・出力イメージ】</strong>：<span style="color: #d97706; font-weight: bold;">⚠️【要確認・修正推奨】</span> 本則「5年」、当分の間の経過措置「3年」（附則第143条）と一致していません。旧法の「2年」のまま放置されているため、「3年間」への修正案が提示されます。
-</div>
-</div>
-<div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
-<strong style="color: #0f172a;">● フリーランス事業者間取引適正化等法（2024年施行新法）のチェック</strong>
-<div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-✍️ <strong>【入力文の例】</strong>：「業務委託料は、成果物の納品後に会社の検収処理が完了した翌々月末に支払う。」<br>
-💡 <strong>【判定・出力イメージ】</strong>：<span style="color: #2563eb; font-weight: bold;">💡【適合性検証・注意喚起】</span> 受領日から60日以内の支払期日設定義務（第4条）に対し、検収完了起算では60日超過のリスクがある旨を指摘し、条文照合結果を出力します。
-</div>
-</div>
-</div>
+        st.markdown(
+            """
+            <div class="excuse-box">
+                ℹ️ <b>照合基準について</b>: 本ツールは「e-Gov 法令API Version 2」の仕様に基づき、
+                <b>現時点で施行されている確定の現行条文を基準にリアルタイム照合</b>を行います。
+                未施行の改正予定内容（例: 将来の施行など）は、APIの仕様上現行データに含まれないため「現行法照合不可」と判定される場合があります。
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
 
-<div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
-<h4 style="color: #065f46; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">📜 2. 法務・起業家・事業責任者（契約書ドラフト・規約のチェック）</h4>
-<div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
-<strong style="color: #0f172a;">● 民法（債権法改正）に伴う法定利率・損害賠償条項のチェック</strong>
-<div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-✍️ <strong>【入力文の例】</strong>：「支払が遅延した遅延損害金は、年5%の割合によるものとする。」<br>
-⚠️ <strong>【判定・出力イメージ】</strong>：<span style="color: #d97706; font-weight: bold;">⚠️【要検討・情報提供】</span> 改正民法第404条（法定利率年3%・変動制）の条文と照合。当事者間の合意による特約（約定利率）として意図したものか、旧法基準の誤記述かの検討材料を提示します。
-</div>
-</div>
-<div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
-<strong style="color: #0f172a;">● 不正競争防止法第2条第6項（営業秘密の3要件）のチェック</strong>
-<div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-✍️ <strong>【入力文の例】</strong>：「乙は、甲から開示された一切の機密情報を秘密として保持しなければならない。」<br>
-💡 <strong>【判定・出力イメージ】</strong>：<span style="color: #2563eb; font-weight: bold;">💡【補強案の提示】</span> 単に「機密情報」と書くだけでは法的保護を受けるための「秘密管理性・有用性・非公知性」を満たさない可能性があります。要件を満たす定義の書き分け案を提示します。
-</div>
-</div>
-</div>
+        col_btn, _ = st.columns([1, 2])
+        with col_btn:
+            execute_btn = st.button("⚖️ 法令チェック実行", type="primary", use_container_width=True)
 
-<div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
-<h4 style="color: #92400e; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">✍️ 3. Webマーケター・ライター・広報（記事・広告表示のチェック）</h4>
-<div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
-<strong style="color: #0f172a;">● 景品表示法（ステマ規制・No.1表示）のチェック</strong>
-<div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-✍️ <strong>【入力文の例】</strong>：「業界No.1の導入実績を誇る最強の契約書チェッカーツールです！」<br>
-🚨 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【不当表示リスクあり】</span> 景表法第5条（優良誤認・有利誤認）に基づき、客観的な調査出典・調査期間の注記がない「No.1表示」は不適合リスクがあると指摘します。
-</div>
-</div>
-<div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
-<strong style="color: #0f172a;">● 薬機法（第66条・誇大広告の禁止）のチェック</strong>
-<div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
-✍️ <strong>【入力文の例】</strong>：「このサプリメントを飲むだけで、どんな深いシワも完全に消滅します。」<br>
-🚨 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【不適合・要修正】</span> 薬機法第66条（誇大広告）および承認効能の範囲逸脱を指摘。ガイドラインに適合した安心できる表現への修正候補を出力します。
-</div>
-</div>
-</div>
+        if execute_btn:
+            if not effective_api_key:
+                st.error("⚠️ Gemini API キーが設定されていません。サイドバーからキーを入力してください。")
+            elif not user_text.strip():
+                st.warning("⚠️ チェックしたい文章を入力してください。")
+            elif len(user_text.strip()) > 500:
+                st.error("⚠️ 入力文章が500文字を超えています（最大500文字）。文章を少し短くして入力してください。")
+            else:
+                tracker = TokenTracker()
+                client = EGovLawAPIClient()
 
-<h2 style="color: #0f172a; font-size: 1.4rem; margin-top: 32px; margin-bottom: 16px;">❓ よくある質問（FAQ）</h2>
-<div style="margin-bottom: 16px;">
-<h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q1. どのような文章を入力できますか？</h4>
-<p style="color: #475569; margin-top: 0;">A. 契約書の条文案、就業規則の改定案、コンプライアンス研修テキスト、オウンドメディアの法務解説記事など自由に入力いただけます。「労基法」「薬機法」などの略称も自動的に公式名称へ変換されます。</p>
-</div>
-<div style="margin-bottom: 16px;">
-<h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q2. 弁護士法第72条（非弁行為の禁止）との関係はどうなっていますか？</h4>
-<p style="color: #475569; margin-top: 0;">A. 本サービスは、デジタル庁公表の現行条文データとの機械的な一致照合および一般的な情報提供を行うシステムであり、個別具体的な法的事件に関する法律鑑定・法的助言（弁護士法第72条に規定される非弁行為）を行うものではありません。具体的な法的判断については必ず弁護士等の専門家にご相談ください。</p>
-</div>
-<div style="margin-bottom: 16px;">
-<h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q3. 入力した文章や契約書案がAIの学習に使用されることはありますか？</h4>
-<p style="color: #475569; margin-top: 0;">A. いいえ、ありません。本システムは Google Gemini API の有料・企業向け基盤を通じて通信を行っているため、ユーザーが送信した文章や社内規程のテキストが Google 側の AI モデルの二次学習・蓄積に使用されることは一切ありません。安心してご利用いただけます。</p>
-</div>
-</div>
-        """,
-        unsafe_allow_html=True
-    )
+                with st.status("🔄 法令監査エンジンを実行中...", expanded=True) as status_box:
+                    st.write("🔍 **[Step 1/3]** 入力文の法令言及・略称・推定条文を解析中...")
+                    law_refs = parse_law_references_with_gemini(effective_api_key, user_text, tracker)
 
-    if execute_btn:
-        if not effective_api_key:
-            st.error("⚠️ Gemini API キーが設定されていません。サイドバーからキーを入力してください。")
-            return
+                    if not law_refs:
+                        status_box.update(label="⚠️ 法令の言及が見つかりませんでした", state="error", expanded=True)
+                        st.info("入力文中に法令名（略称含む）が検出されませんでした。法令名を含めて再入力してください。")
+                    else:
+                        detected_info = []
+                        for r in law_refs:
+                            art = r["article"] or "全般"
+                            detected_info.append(f"「{r['official_law_name']}」（{art}）")
+                        st.success(f"✅ 検出された法令: {', '.join(detected_info)}")
 
-        if not user_text.strip():
-            st.warning("⚠️ チェックしたい文章を入力してください。")
-            return
+                        st.write("🏛️ **[Step 2/3]** e-Gov 法令API Version 2 から確定XMLを取得中...")
+                        evidences = []
+                        for ref in law_refs:
+                            law_name = ref["official_law_name"]
+                            article_str = ref["article"]
+                            inferred = ref.get("inferred_articles", [])
 
-        if len(user_text.strip()) > 500:
-            st.error("⚠️ 入力文字数が500文字を超えています（最大500文字）。文章を少し短く分割して入力してください。")
-            return
+                            matched = client.find_law(law_name)
+                            if not matched:
+                                st.warning(f"法令「{law_name}」をe-Govで特定できませんでした。")
+                                continue
 
-        tracker = TokenTracker()
-        client = EGovLawAPIClient()
+                            law_info = matched.get("law_info", {})
+                            law_id = law_info.get("law_id")
 
-        # 進捗ステータスボックス
-        with st.status("🚀 法令監査エンジンを実行中...", expanded=True) as status_box:
-            st.write("🔍 **[Step 1/3]** 文章内の法令言及・略称・文脈条文を解析中...")
-            law_refs = parse_law_references_with_gemini(effective_api_key, user_text, tracker)
+                            status_text = "施行・有効"
+                            rev_res = client.get_law_revisions(law_id)
+                            if isinstance(rev_res, dict) and "revisions" in rev_res and rev_res.get("revisions"):
+                                latest_rev = get_first(rev_res.get("revisions", []))
+                                status_info = client.parse_amendment_status(latest_rev)
+                                status_text = status_info["status_text"]
 
-            if not law_refs:
-                status_box.update(label="⚠️ 法令の言及が見つかりませんでした", state="error", expanded=True)
-                st.info("文章中に法令名（略称含む）が見当たりませんでした。法令名を含めて再入力してください。")
-                return
+                            xml_data = client.get_law_data(law_id)
+                            target_articles = [article_str] if article_str else inferred
 
-            detected_info = []
-            for r in law_refs:
-                art = r["article"] or "文脈特定"
-                detected_info.append(f"『{r['official_law_name']}』 ({art})")
-            st.success(f"✅ 検出された法令: {', '.join(detected_info)}")
+                            found_any = False
+                            for target_art in target_articles:
+                                if not target_art:
+                                    continue
+                                article_res = extract_article_from_xml(xml_data, target_art)
+                                if article_res["found"]:
+                                    found_any = True
+                                    st.write(f"  ・確定条文取得: {law_name} {article_res.get('title')} {article_res.get('caption')}")
 
-            st.write("🏛️ **[Step 2/3]** e-Gov 法令API Version 2 から公式条文XMLを取得中...")
-            evidences = []
-            for ref in law_refs:
-                law_name = ref["official_law_name"]
-                article_str = ref["article"]
-                inferred = ref.get("inferred_articles", [])
+                                    delegated_evidences = []
+                                    delegated_regs = detect_delegated_regulations(effective_api_key, law_name, target_art, article_res.get("body", ""), tracker)
+                                    for d in delegated_regs:
+                                        d_name = d.get("regulation_name")
+                                        d_art = d.get("article", "")
+                                        st.write(f"    ↳ 委任省令を確認中: 「{d_name} {d_art}」")
+                                        d_matched = client.find_law(d_name)
+                                        if d_matched:
+                                            d_law_id = d_matched.get("law_info", {}).get("law_id")
+                                            d_xml = client.get_law_data(d_law_id)
+                                            d_art_res = extract_article_from_xml(d_xml, d_art) if d_art else {"found": False}
+                                            delegated_evidences.append({
+                                                "law_name": d_name,
+                                                "article": d_art,
+                                                "found": d_art_res.get("found", False),
+                                                "body": d_art_res.get("body", "") if d_art_res.get("found") else ""
+                                            })
 
-                matched = client.find_law(law_name)
-                if not matched:
-                    st.warning(f"法令『{law_name}』がe-Gov上で特定できませんでした。")
-                    continue
+                                    evidences.append({
+                                        "law_name": law_name,
+                                        "article": target_art,
+                                        "status": status_text,
+                                        "found": True,
+                                        "caption": article_res.get("caption"),
+                                        "title": article_res.get("title"),
+                                        "body": article_res.get("body"),
+                                        "delegated_evidences": delegated_evidences
+                                    })
 
-                law_info = matched.get("law_info", {})
-                law_id = law_info.get("law_id")
-
-                # ステータス確認
-                status_text = "現行・有効"
-                rev_res = client.get_law_revisions(law_id)
-                if isinstance(rev_res, dict) and "revisions" in rev_res and rev_res.get("revisions"):
-                    latest_rev = get_first(rev_res.get("revisions", []))
-                    status_info = client.parse_amendment_status(latest_rev)
-                    status_text = status_info["status_text"]
-
-                xml_data = client.get_law_data(law_id)
-                target_articles = [article_str] if article_str else inferred
-
-                found_any = False
-                for target_art in target_articles:
-                    if not target_art:
-                        continue
-                    article_res = extract_article_from_xml(xml_data, target_art)
-                    if article_res["found"]:
-                        found_any = True
-                        st.write(f"  ・正規条文取得: {law_name} {article_res.get('title')} {article_res.get('caption')}")
-
-                        # 委任規定の確認
-                        delegated_evidences = []
-                        delegated_regs = detect_delegated_regulations(effective_api_key, law_name, target_art, article_res.get("body", ""), tracker)
-                        for d in delegated_regs:
-                            d_name = d.get("regulation_name")
-                            d_art = d.get("article", "")
-                            st.write(f"    🔗 委任政省令を確認中: 『{d_name} {d_art}』")
-                            d_matched = client.find_law(d_name)
-                            if d_matched:
-                                d_law_id = d_matched.get("law_info", {}).get("law_id")
-                                d_xml = client.get_law_data(d_law_id)
-                                d_art_res = extract_article_from_xml(d_xml, d_art) if d_art else {"found": False}
-                                delegated_evidences.append({
-                                    "law_name": d_name,
-                                    "article": d_art,
-                                    "found": d_art_res.get("found", False),
-                                    "body": d_art_res.get("body", "") if d_art_res.get("found") else ""
+                            if not found_any:
+                                evidences.append({
+                                    "law_name": law_name,
+                                    "article": "全般照合",
+                                    "status": status_text,
+                                    "found": False,
+                                    "delegated_evidences": []
                                 })
 
-                        evidences.append({
-                            "law_name": law_name,
-                            "article": target_art,
-                            "status": status_text,
-                            "found": True,
-                            "caption": article_res.get("caption"),
-                            "title": article_res.get("title"),
-                            "body": article_res.get("body"),
-                            "delegated_evidences": delegated_evidences
-                        })
+                            time.sleep(0.2)
 
-                if not found_any:
-                    evidences.append({
-                        "law_name": law_name,
-                        "article": "文脈照合",
-                        "status": status_text,
-                        "found": False,
-                        "delegated_evidences": []
-                    })
+                        st.write("🤖 **[Step 3/3]** Gemini 3.8 Flash による条文照合・査定中...")
+                        report = audit_with_gemini(effective_api_key, user_text, evidences, tracker)
+                        status_box.update(label="🎉 法令監査が完了しました！", state="complete", expanded=False)
 
-                time.sleep(0.2)
+                        st.markdown("### 📊 法令チェック・指摘フィードバックレポート")
+                        st.markdown(report)
+                        st.caption("※ 本フィードバックはAIによる法令条文の機械的照合結果（情報提供）です。個別具体的な法的対応・判断については、必ず専門家にご相談ください。")
 
-            st.write("🤖 **[Step 3/3]** Gemini 3.8 Flash が公式条文と照合・添削中...")
-            report = audit_with_gemini(effective_api_key, user_text, evidences, tracker)
-            status_box.update(label="🎉 法令監査が完了しました！", state="complete", expanded=False)
+                        tab_evidence, tab_stats = st.tabs(["📚 参照した確定条文エビデンス", "📈 トークン消費統計"])
 
-        # レポート表示エリア
-        st.markdown("### 📋 法令チェック・指摘フィードバックレポート")
-        st.markdown(report)
-        st.caption("※ 本フィードバックはAIによる法令条文の機械的照合結果（情報提供）です。個別具体的な法務対応・紛争処理等については、必ず有資格専門家にご相談ください。")
+                        with tab_evidence:
+                            for idx, ev in enumerate(evidences, 1):
+                                if ev.get("found"):
+                                    with st.expander(f"【条文 {idx}】 {ev['law_name']} {ev.get('title', '')} {ev.get('caption', '')} ({ev.get('status', '')})"):
+                                        st.text(ev.get("body", ""))
+                                        for dev in ev.get("delegated_evidences", []):
+                                            if dev.get("found"):
+                                                st.markdown(f"**関連省令**: {dev['law_name']} {dev['article']}")
+                                                st.text(dev.get("body", ""))
+                                else:
+                                    st.info(f"{ev['law_name']}: 条文に基づく該当データなし")
 
-        # タブでエビデンスと統計を表示
-        tab_evidence, tab_stats = st.tabs(["🏛️ 参照した公式条文エビデンス", "📊 トークン消費統計"])
+                        with tab_stats:
+                            st.info(tracker.summary())
 
-        with tab_evidence:
-            for idx, ev in enumerate(evidences, 1):
-                if ev.get("found"):
-                    with st.expander(f"【条文 {idx}】 {ev['law_name']} {ev.get('title', '')} {ev.get('caption', '')} ({ev.get('status', '')})"):
-                        st.text(ev.get("body", ""))
-                        for dev in ev.get("delegated_evidences", []):
-                            if dev.get("found"):
-                                st.markdown(f"**関連政省令**: {dev['law_name']} {dev['article']}")
-                                st.text(dev.get("body", ""))
-                else:
-                    st.info(f"{ev['law_name']}: 文脈に基づく法理分析")
+        # 静的SEO/FAQエリア
+        st.markdown("---")
+        st.markdown("""
+        <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px; margin-top: 24px;">
+            <h2 style="color: #0f172a; font-size: 1.5rem; margin-bottom: 16px;">📚 当ツールの仕組みと法令チェック活用ガイド</h2>
+            <p style="color: #334155; line-height: 1.7;">
+                「e-Gov直結 法令整合性チェッカー」は、契約書ドラフト、就業規則、社内規定、Webメディアの法令記述などに含まれる法的な主張を、<strong>デジタル庁の「e-Gov 法令API Version 2」</strong>から取得した確定現行法データとリアルタイムで照合・検証するWebサービスです。
+            </p>
 
-        with tab_stats:
-            st.info(tracker.summary())
+            <h3 style="color: #1e3a8a; font-size: 1.2rem; margin-top: 24px; margin-bottom: 12px;">💡 なぜ通常の生成AI単体では法令チェックに不十分なのか？</h3>
+            <p style="color: #334155; line-height: 1.7;">
+                一般的な生成AI（LLM）は過去の学習データに基づいて文章を生成するため、<strong>存在しない条番号を捏造する「ハルシネーション（嘘の回答）」</strong>が発生したり、未施行の改定案や旧条文を現在の法律として回答してしまうリスクがあります。<br>
+                本システムでは、AI自身の記憶に頼らず、政府公式の法令データベース（e-Gov API）から<strong>実際のXMLデータを直接取得（RAG構造）</strong>した上で検証を行うため、客観的で正確なエビデンスを提示できます。
+            </p>
 
-    # --- 4. 【最重要】非弁行為対策・法的ガードレール（画面最下部に配置） ---
+            <h2 style="color: #0f172a; font-size: 1.4rem; margin-top: 36px; margin-bottom: 12px;">🔍 法令の適合性に不安を感じている方へ：主な活用イメージ</h2>
+            <p style="color: #334155; line-height: 1.8; background-color: #eff6ff; border-left: 4px solid #2563eb; padding: 14px 18px; border-radius: 4px; margin-bottom: 24px;">
+                自社で作成した契約書案、就業規則、あるいはWeb上の法令解説記事について、<strong>「古い法律のまま放置されていないか」「最新の法令改正に対応できているか」といった不安</strong>を感じたことはありませんか？<br>
+                本ツールに文章を入力して実行することで、現行法規に基づく正確な検証が即座に行われます。<strong>「修正が必要かどうか確実な判定（OK/NG）」</strong>と<strong>「修正が必要な場合の具体的な案・根拠条文（エビデンス）」</strong>として、社内確認やリーガルチェックの現場でそのままご活用いただけます。
+            </p>
+
+            <h3 style="color: #0f172a; font-size: 1.15rem; margin-bottom: 16px;">📋 主な活用例と判定・出力イメージ一覧</h3>
+
+            <!-- 1. 人事・労務 -->
+            <div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                <h4 style="color: #1e40af; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">🏢 1. 人事・労務・総務担当者（就業規則・規定のチェック）</h4>
+
+                <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
+                    <strong style="color: #0f172a;">・労働基準法第36条（36協定の上限規制）のチェック</strong>
+                    <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+                        📥 <strong>【入力文の例】</strong>：「特別条項を適用する場合、業務上必要なときは時間の制限なく営業を行わせることができる。」<br>
+                        📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【違法・要修正】</span> 現行の労働基準法第36条第5項・第6項（年720時間、複数月平均80時間以内の上限適用）に違反。「特別条項適用時であっても上限遵守が必要」と指摘し、e-Gov条文に基づく修正案を提示します。
+                    </div>
+                </div>
+
+                <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
+                    <strong style="color: #0f172a;">・賃金請求権の消滅時効（労基法第115条・附則第143条）のチェック</strong>
+                    <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+                        📥 <strong>【入力文の例】</strong>：「未払い賃金の請求権の消滅時効は、行使することができる時から2年間行わない場合、時効により消滅する。」<br>
+                        📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #d97706; font-weight: bold;">⚠️【要確認・修正案あり】</span> 本則「5年」、当分の間の経過措置「3年」（附則第143条）と一致していません。旧法の「2年」のまま放置されているため、「3年間」への修正案を提示します。
+                    </div>
+                </div>
+
+                <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
+                    <strong style="color: #0f172a;">・フリーランス新法（2024年施行）の取組チェック</strong>
+                    <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+                        📥 <strong>【入力文の例】</strong>：「業務委託費は、検収完了後に弊社の資金繰り状況に応じて順次支払うものとする。」<br>
+                        📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #2563eb; font-weight: bold;">⚠️【不公正取引リスク】</span> 給付受領日から60日以内の支払期日設定義務（第4条）に対し、支払期日が不明確であるリスクを指摘し、条文照合結果を出力します。
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. 法務・事業開発 -->
+            <div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                <h4 style="color: #065f46; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">📄 2. 法務・起業家・事業責任者（契約書ドラフト・規約のチェック）</h4>
+
+                <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
+                    <strong style="color: #0f172a;">・民法（債権法改正）に伴う法定利率・遅延損害金のチェック</strong>
+                    <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+                        📥 <strong>【入力文の例】</strong>：「支払いが遅延した場合の遅延損害金は、年5%の割合によるものとする。」<br>
+                        📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #d97706; font-weight: bold;">⚠️【確認推奨】</span> 改正民法第404条（法定利率年3%・変動制）の条文と照合。当事者間の合意による特約（約定利率）として意図したものか、旧民法基準の誤記載かを識別する解説を提示します。
+                    </div>
+                </div>
+
+                <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
+                    <strong style="color: #0f172a;">・不正競争防止法第2条第6項（営業秘密の3要件）のチェック</strong>
+                    <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+                        📥 <strong>【入力文の例】</strong>：「乙は、開示された一切のノウハウを秘密として保持しなければならない。」<br>
+                        📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #2563eb; font-weight: bold;">💡【補強案の提示】</span> 単に「秘密」と書くだけでは法的保護を受けるための「秘密管理性・有用性・非公知性」を満たさない可能性があります。要件を満たす契約条項表現への補強案を提示します。
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. Webマーケター -->
+            <div style="background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                <h4 style="color: #92400e; margin-top: 0; margin-bottom: 12px; font-size: 1.1rem;">📣 3. Webマーケター・ライター・広告担当（広告・記事表現のチェック）</h4>
+
+                <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px; margin-bottom: 12px;">
+                    <strong style="color: #0f172a;">・景品表示法（ステマ規制・No.1表示）のチェック</strong>
+                    <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+                        📥 <strong>【入力文の例】</strong>：「業界No.1の実績を誇る安心の契約書チェッカーツールです！」<br>
+                        📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【優良誤認リスク】</span> 景表法第5条（優良誤認・有利誤認）に基づき、客観的な調査出典・調査期間の注記がない「No.1表示」は不当表示リスクが高いことを指摘します。
+                    </div>
+                </div>
+
+                <div style="background-color: #f1f5f9; padding: 12px 16px; border-radius: 6px;">
+                    <strong style="color: #0f172a;">・薬機法（第66条・誇大広告の禁止）のチェック</strong>
+                    <div style="margin-top: 6px; color: #334155; font-size: 0.95rem;">
+                        📥 <strong>【入力文の例】</strong>：「このサプリメントを飲むだけで、どんな症状も完全に改善します。」<br>
+                        📤 <strong>【判定・出力イメージ】</strong>：<span style="color: #dc2626; font-weight: bold;">❌【違法・要修正】</span> 薬機法第66条（誇大広告）および承認医薬品の範囲・効能効果ガイドラインに適合しない絶対的表現を修正する安全な表示へのリライト案を出力します。
+                    </div>
+                </div>
+            </div>
+
+            <!-- FAQ -->
+            <h2 style="color: #0f172a; font-size: 1.4rem; margin-top: 32px; margin-bottom: 16px;">❓ よくある質問（FAQ）</h2>
+
+            <div style="margin-bottom: 16px;">
+                <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q1. どのような文章を入力できますか？</h4>
+                <p style="color: #475569; margin-top: 0;">A. 契約書の条文案、就業規則の改訂案、コンプライアンス研修テキスト、オウンドメディアの法令解説記事など自由に入力いただけます。「労基法」「薬機法」などの略称も自動的に正式名称へ変換されます。</p>
+            </div>
+
+            <div style="margin-bottom: 16px;">
+                <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q2. 弁護士法第72条（非弁行為の禁止）との関係はどうなっていますか？</h4>
+                <p style="color: #475569; margin-top: 0;">A. 本サービスは、デジタル庁が公開する現行法令データとの機械的一致照合および一般的な情報提供を行うシステムであり、個別具体的な法律事件に関する鑑定・法的助言（弁護士法72条に規定される非弁活動）を行うものではありません。具体的な法的判断については必ず弁護士等の専門家にご相談ください。</p>
+            </div>
+
+            <div style="margin-bottom: 16px;">
+                <h4 style="color: #1e3a8a; font-size: 1.05rem; margin-bottom: 6px;">Q3. 入力した文章や契約書案が AI の学習に使用されることはありますか？</h4>
+                <p style="color: #475569; margin-top: 0;">A. いいえ、一切ありません。本システムは Google Gemini API の有料・商用規約に準拠して通信を行っているため、ユーザー様が送信した入力データが Google 社等の AI モデルの二次学習・蓄積に使用されることはありません。安心してご利用ください。</p>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    # =====================================================================
+    # TAB 2: 法改正解説・ブログ画面
+    # =====================================================================
+    with tab2:
+        render_news_section()
+
+    # --- 6. 法的ガードレール・免責事項（最下部） ---
     st.markdown("---")
     st.markdown(
         """
@@ -1027,8 +1110,8 @@ def main():
             </div>
             <div style="font-size: 12.5px; color: #78350f; line-height: 1.65;">
                 <ul style="margin: 0; padding-left: 18px;">
-                    <li><b>非弁行為（弁護士法第72条）の防止</b>：本システムは国が提供する「e-Gov法令API」の公式条文データおよび公開指針等に基づき、入力文章と法令との形式的・一般的な整合性を機械的に照合・添削支援する<b>情報提供・業務補助ツール</b>です。個別具体的な事案に対する法的判断（法的鑑定・助言）、紛争処理、権利義務関係の確定、交渉等の法律事務を取り扱うものではなく、弁護士法第72条に抵触する一切の行為を行いません。</li>
-                    <li><b>有資格専門家への相談</b>：AIによる出力結果は法的助言ではなく、その完全性・個別妥当性を法的に保証するものではありません。契約締結、就業規則・社内規程の改定、労使紛争対応等の最終的な判断・意思決定にあたっては、<b>必ず弁護士、社会保険労務士、税理士等の各種有資格専門家にご相談の上、ご自身の責任においてご判断ください。</b></li>
+                    <li><b>非弁行為（弁護士法第72条）の防止</b>: 本システムは政府が提供する「e-Gov法令API」の確定条文データおよび行政ガイドラインに基づき、入力文章と法令との形式的・一般的な整合性を機械的に照合・補助する<b>情報提供・業務補助ツール</b>です。個別具体的な事案に対する法的判断（法的鑑定・指示）や、訴訟・交渉等の法的権利義務に関する個別対応を行うものではなく、弁護士法第72条に抵触する一切の行為を行いません。</li>
+                    <li><b>専門家への相談</b>: AIによる出力結果は法的鑑定ではなく、その完全性・個別適合性を法的に保証するものではありません。契約書の締結、就業規則・社内規定の改定、各種許認可対応等の最終的な決定・意思決定にあたっては、<b>必ず弁護士、社会保険労務士、税理士等の各専門家の指導・助言のもと、ご自身の責任においてご判断ください。</b></li>
                 </ul>
             </div>
         </div>
@@ -1039,7 +1122,7 @@ def main():
     # フッター
     st.markdown(
         "<div style='text-align: center; font-size: 12px; color: #6b7280;'>"
-        "© 2026 e-Gov直結 法令整合性チェッカー | 本サービスは業務補助を目的とした情報提供ツールであり、法的鑑定・法的助言を提供するものではありません。<br>"
+        "© 2026 e-Gov直結 法令整合性チェッカー | 本サービスは業務補助を目的とした情報提供ツールであり、法的鑑定・法的判断を提供するものではありません。<br>"
         "Powered by e-Gov 法令API Version 2 & Google Gemini 3.8 Flash"
         "</div>",
         unsafe_allow_html=True
